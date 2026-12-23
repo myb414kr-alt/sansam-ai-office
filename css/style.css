@@ -1,4 +1,4 @@
-/* 산삼의 AI 오피스 — 크린하고 평범한 모던 오피스 테마 (neutral / light slate) */
+/* Roundtable — 깔끔하고 따뜻한 원탁 회의실 테마 (neutral / light slate) */
 :root {
   --bg: #eef0f3;
   --panel: #ffffff;
@@ -116,34 +116,6 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   letter-spacing: .1px;
 }
 
-.scene-switch {
-  order: 3;
-  flex: 1 1 100%;
-  display: flex;
-  gap: 3px;
-  padding: 3px;
-  background: var(--panel-2);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-.scene-btn {
-  flex: 1;
-  border: 0;
-  background: transparent;
-  padding: 7px 10px;
-  border-radius: 9px;
-  font-size: 13px;
-  font-weight: 700;
-  color: var(--text-2);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.scene-btn.active {
-  background: #fff;
-  color: var(--text);
-  box-shadow: 0 1px 3px rgba(16, 24, 40, .14), 0 0 0 1px rgba(16, 24, 40, .04) inset;
-}
-
 .top-actions {
   display: flex;
   gap: 4px;
@@ -179,8 +151,6 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 
 @media (min-width: 640px) {
   .topbar { flex-wrap: nowrap; gap: 10px; padding: 9px 14px; padding-top: max(9px, env(safe-area-inset-top)); }
-  .scene-switch { order: 0; flex: 0 0 auto; }
-  .scene-btn { flex: 0 0 auto; padding: 7px 13px; }
   .brand-text h1 { font-size: 16px; }
 }
 

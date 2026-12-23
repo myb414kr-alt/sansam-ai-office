@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="산삼의 AI 오피스 — 지피티·클로드·제미나이가 한 방에서 답하고 서로 토론하는 3대 AI 단톡방">
+  <meta name="description" content="Roundtable — 지피티·클로드·제미나이가 원탁에 둘러앉아 답하고 서로 토론하는 3대 AI 회의실">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="AI 오피스">
-  <title>산삼의 AI 오피스 — 3대 AI 단톡방</title>
+  <meta name="apple-mobile-web-app-title" content="Roundtable">
+  <title>Roundtable — 3대 AI 원탁 회의실</title>
 
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="64x64" href="assets/icons/favicon-64.png">
@@ -20,16 +20,11 @@
   <div class="app" id="app">
     <header class="topbar">
       <div class="brand">
-        <span class="brand-logo" aria-hidden="true">🏢</span>
+        <span class="brand-logo" aria-hidden="true">⭕</span>
         <div class="brand-text">
-          <h1>산삼의 AI 오피스</h1>
-          <p>3대 AI 단톡방</p>
+          <h1>Roundtable</h1>
+          <p>3대 AI 원탁 회의실</p>
         </div>
-      </div>
-
-      <div class="scene-switch" role="tablist" aria-label="방 분위기 전환">
-        <button type="button" class="scene-btn active" data-scene="office" role="tab" aria-selected="true">🖥️ 각자 자리</button>
-        <button type="button" class="scene-btn" data-scene="meeting" role="tab" aria-selected="false">⭕ 회의실</button>
       </div>
 
       <div class="top-actions">
@@ -40,8 +35,8 @@
     </header>
 
     <main class="main">
-      <section class="room" id="room" aria-label="AI 오피스 3D 방">
-        <img id="roomImg" class="room-img" src="assets/scenes/office.jpg" alt="AI 오피스 사무실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 각자 자리에 앉아 있어요." draggable="false">
+      <section class="room" id="room" aria-label="Roundtable 원탁 회의실">
+        <img id="roomImg" class="room-img" src="assets/scenes/meeting.jpg" alt="Roundtable 원탁 회의실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 하늘색 후드 호스트와 함께 원탁에 둘러앉아 있어요." draggable="false">
         <div class="room-overlay" id="roomOverlay">
           <div class="room-tip" id="roomTip">💡 캐릭터를 터치해 선택해요</div>
         </div>
@@ -53,7 +48,7 @@
         <button type="button" id="btnToggleDrawer" class="drawer-toggle" aria-expanded="false">▲ 위로 올려 채팅창 크게 보기</button>
       </div>
 
-      <section class="chat" id="chat" aria-label="단톡방 채팅">
+      <section class="chat" id="chat" aria-label="원탁 회의실 채팅">
         <div class="chat-list" id="chatList" aria-live="polite"></div>
 
         <div class="composer-zone" id="composerZone">
@@ -78,7 +73,7 @@
               <button type="button" id="chipAll" class="chip chip-all selected" aria-pressed="true" title="지피티·클로드·제미나이 모두 부르기 (다시 누르면 전체 해제)">✦ 전체<span class="check">✓</span></button>
               <!-- AI chips (chip-gpt, chip-claude, chip-gemini) are inserted here by js/app.js -->
               <button type="button" id="chipLeader" class="chip chip-leader" aria-pressed="false">🎩 팀장</button>
-              <button type="button" id="chipDebate" class="chip chip-debate" title="고른 AI들이 찬성·반대로 서로 반박하는 토론을 한 라운드 진행해요">⚔️ 토론</button>
+              <button type="button" id="chipDebate" class="chip chip-debate" title="고른 AI들이 한 주제로 토론을 한 라운드 진행해요 (⚙️ 설정 → 토론 방식에서 자유 토론 / 찬반 역할 선택)">⚔️ 토론</button>
               <button type="button" id="chipAutoDebate" class="chip chip-auto" aria-pressed="false" title="라운드가 끝나면 자동으로 다음 토론을 이어서 해요 (최대 15라운드 후 자동 정지)">🔁 무제한</button>
               <button type="button" id="chipImage" class="chip chip-image" aria-pressed="false" title="이미지 생성 모드">🎨 이미지</button>
             </div>
@@ -133,6 +128,17 @@
             </select>
           </label>
           <p class="settings-note"><b>순차</b>는 고른 AI가 매번 랜덤 순서로 한 명씩 답하고, 앞 AI가 고른 주제나 답변을 읽고 이어서 말해요. <b>동시</b>는 모든 AI가 한 번에 답해요.</p>
+        </section>
+
+        <section class="settings-section">
+          <h3>⚔️ 토론 방식</h3>
+          <label class="field"><span>토론 스타일</span>
+            <select id="settingsDebateStyle" class="field-select">
+              <option value="free">자유 토론 (자연스럽게 · 기본)</option>
+              <option value="roles">찬반 역할 배정 (찬성/반대/중재)</option>
+            </select>
+          </label>
+          <p class="settings-note"><b>자유 토론</b>은 역할 없이 각자 자기 생각대로 말하되, 앞선 발언자와 똑같은 말만 반복하지 않고 다른 시각이나 보완점·반론을 하나씩 보태요. <b>찬반 역할 배정</b>은 1번째 찬성·옹호 → 2번째 반대·비판 → 3번째 중재·핵심 반론 역할을 자동으로 나눠요.</p>
         </section>
 
         <section class="settings-section">
@@ -196,7 +202,7 @@
       <img id="lightboxImg" alt="이미지 크게 보기">
       <figcaption id="lightboxCaption"></figcaption>
       <div class="lightbox-actions">
-        <a id="lightboxSave" class="lightbox-save" href="#" download="ai-office-image.jpg">💾 저장</a>
+        <a id="lightboxSave" class="lightbox-save" href="#" download="roundtable-image.jpg">💾 저장</a>
       </div>
     </figure>
   </div>

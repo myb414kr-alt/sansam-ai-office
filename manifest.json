@@ -1,18 +1,24 @@
 {
-  "name": "산삼의 AI 오피스 — 3대 AI 단톡방",
-  "short_name": "AI 오피스",
-  "description": "지피티·클로드·제미나이가 한 방에서 답하고 서로 토론하는 3대 AI 단톡방",
+  "name": "Roundtable — 3대 AI 원탁 회의실",
+  "short_name": "Roundtable",
+  "description": "지피티·클로드·제미나이가 원탁에 둘러앉아 답하고 서로 토론하는 3대 AI 회의실",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./index.html",
   "scope": "./",
   "id": "./",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "portrait-primary",
   "background_color": "#f6f7f9",
   "theme_color": "#ffffff",
-  "categories": ["productivity", "utilities"],
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
   "icons": [
     {
       "src": "assets/icons/icon-192.png",
@@ -35,8 +41,8 @@
   ],
   "shortcuts": [
     {
-      "name": "AI 오피스 열기",
-      "short_name": "오피스",
+      "name": "Roundtable 열기",
+      "short_name": "Roundtable",
       "url": "./index.html",
       "icons": [
         {

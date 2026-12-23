@@ -1,8 +1,8 @@
 {
-  "name": "sansam-ai-office",
-  "version": "1.2.0",
+  "name": "roundtable",
+  "version": "1.3.0",
   "private": true,
-  "description": "산삼의 AI 오피스 — 3대 AI 단톡방 (GPT · Claude · Gemini) PWA + Capacitor Android",
+  "description": "Roundtable — 3대 AI 원탁 회의실 (GPT · Claude · Gemini) PWA + Capacitor Android",
   "scripts": {
     "serve": "python3 -m http.server 5173",
     "build:web": "node scripts/build-capacitor-web.mjs",

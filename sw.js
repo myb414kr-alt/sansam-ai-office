@@ -1,7 +1,7 @@
-/* 산삼의 AI 오피스 — Service Worker (오프라인 앱 셸 캐시)
+/* Roundtable — Service Worker (오프라인 앱 셸 캐시)
  * 같은 출처(static shell)만 캐시하고, OpenRouter API 같은 외부 요청은 건드리지 않습니다.
  */
-var CACHE_NAME = 'ai-office-shell-v1.2.0';
+var CACHE_NAME = 'roundtable-shell-v1.3.0';
 var APP_SHELL = [
   './',
   './index.html',
@@ -9,7 +9,6 @@ var APP_SHELL = [
   './css/style.css',
   './js/config.js',
   './js/app.js',
-  './assets/scenes/office.jpg',
   './assets/scenes/meeting.jpg',
   './assets/avatars/gpt.jpg',
   './assets/avatars/claude.jpg',

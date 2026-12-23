@@ -1,8 +1,8 @@
-/* 산삼의 AI 오피스 — 3대 AI 단톡방 (js/app.js)
+/* Roundtable — 3대 AI 원탁 회의실 (js/app.js)
  * - OpenRouter API를 브라우저에서 직접 호출 (키는 localStorage에만 저장)
  * - 지피티 / 클로드 / 제미나이 응답: 기본은 순차(릴레이·매번 랜덤 순서) — 직전 AI 답변까지
  *   컨텍스트에 새로 넣어 이어받게 함. 설정에서 병렬(동시)로 전환 가능
- * - 토론(랜덤 발화 순서), 팀장 총괄(1회)
+ * - 토론(랜덤 발화 순서 · 기본 자유 토론 / 설정에서 찬반 역할 배정), 팀장 총괄(1회)
  * - 최근 60건 대화 localStorage 저장, 이미지 첨부/생성(800px JPEG 압축)
  */
 (function () {
@@ -61,7 +61,7 @@
     settings: null,
     messages: [],
     ui: {
-      scene: 'office',
+      scene: 'meeting',
       expanded: false,
       selected: { gpt: true, claude: true, gemini: true },
       leader: false,
@@ -83,7 +83,8 @@
     var out = {
       apiKey: '',
       models: Object.assign({}, CONFIG.defaultModels),
-      replyMode: CONFIG.defaultReplyMode === 'parallel' ? 'parallel' : 'sequential'
+      replyMode: CONFIG.defaultReplyMode === 'parallel' ? 'parallel' : 'sequential',
+      debateStyle: CONFIG.defaultDebateStyle === 'roles' ? 'roles' : 'free'
     };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
@@ -94,6 +95,8 @@
       }
       /* replyMode가 없는 기존 저장 설정은 자동으로 순차(기본)로 동작해요. */
       if (stored.replyMode === 'parallel' || stored.replyMode === 'sequential') { out.replyMode = stored.replyMode; }
+      /* debateStyle이 없는 기존 저장 설정은 자동으로 자유 토론(기본)으로 동작해요. */
+      if (stored.debateStyle === 'free' || stored.debateStyle === 'roles') { out.debateStyle = stored.debateStyle; }
     }
     return out;
   }
@@ -102,20 +105,25 @@
     return (state.settings && state.settings.replyMode === 'parallel') ? 'parallel' : 'sequential';
   }
 
+  /* 토론 방식: 'free'(자유 토론, 기본) | 'roles'(찬성/반대/중재 역할 배정) */
+  function getDebateStyle() {
+    return (state.settings && state.settings.debateStyle === 'roles') ? 'roles' : 'free';
+  }
+
   function saveSettings() {
     try { localStorage.setItem(CONFIG.storage.settings, JSON.stringify(state.settings)); } catch (e) { /* ignore */ }
   }
 
   function loadUi() {
+    /* v1.3.0: 방은 항상 원탁 회의실 하나로 고정 — 예전에 저장된 scene('office' 포함)은 무시해요. */
     var out = {
-      scene: 'office', expanded: false,
+      scene: CONFIG.defaultScene || 'meeting', expanded: false,
       selected: { gpt: true, claude: true, gemini: true },
       leader: false, imageMode: false, tipDismissed: false
     };
     var stored = null;
     try { stored = JSON.parse(localStorage.getItem(CONFIG.storage.ui) || 'null'); } catch (e) { stored = null; }
     if (stored && typeof stored === 'object') {
-      if (stored.scene && CONFIG.scenes[stored.scene]) { out.scene = stored.scene; }
       out.expanded = !!stored.expanded;
       out.leader = !!stored.leader;
       out.tipDismissed = !!stored.tipDismissed;
@@ -131,7 +139,7 @@
   function saveUi() {
     try {
       localStorage.setItem(CONFIG.storage.ui, JSON.stringify({
-        scene: state.ui.scene,
+        scene: CONFIG.defaultScene || 'meeting',
         expanded: !!state.ui.expanded,
         selected: state.ui.selected,
         leader: !!state.ui.leader,
@@ -342,24 +350,17 @@
     if (tip) { tip.classList.add('hidden'); }
   }
 
-  function setScene(key) {
-    if (!CONFIG.scenes[key]) { key = 'office'; }
-    state.ui.scene = key;
+  /* v1.3.0: 방 전환 없음 — 항상 원탁 회의실(meeting) 장면만 사용해요. */
+  function setScene() {
+    var key = 'meeting';
+    if (!CONFIG.scenes[key]) { key = Object.keys(CONFIG.scenes)[0]; }
+    state.ui.scene = 'meeting';
     saveUi();
     var scene = CONFIG.scenes[key];
     var img = $('roomImg');
+    if (!img || !scene) { return; }
     img.src = scene.image;
-    if (key === 'office') {
-      img.alt = 'AI 오피스 사무실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 각자 자리에 앉아 있어요.';
-    } else {
-      img.alt = 'AI 오피스 회의실 — 지피티, 클로드, 제미나이가 원탁에 둘러앉아 있어요.';
-    }
-    var btns = document.querySelectorAll('.scene-btn');
-    Array.prototype.forEach.call(btns, function (b) {
-      var on = b.getAttribute('data-scene') === key;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-selected', on ? 'true' : 'false');
-    });
+    img.alt = 'Roundtable 원탁 회의실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이와 하늘색 후드 호스트가 원탁에 둘러앉아 있어요.';
     buildRoomOverlays();
   }
 
@@ -369,7 +370,7 @@
     var old = overlay.querySelectorAll('.dyn');
     Array.prototype.forEach.call(old, function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } });
 
-    var scene = CONFIG.scenes[state.ui.scene] || CONFIG.scenes.office;
+    var scene = CONFIG.scenes.meeting || CONFIG.scenes[Object.keys(CONFIG.scenes)[0]];
     CONFIG.aiOrder.forEach(function (id) {
       var ch = CONFIG.characters[id];
       var pos = scene.anchors[id];
@@ -748,7 +749,7 @@
         dl.className = 'img-action-btn';
         dl.textContent = '💾 저장';
         dl.href = msg.image;
-        dl.setAttribute('download', 'ai-office-' + msg.id + '.jpg');
+        dl.setAttribute('download', 'roundtable-' + msg.id + '.jpg');
         acts.appendChild(zb);
         acts.appendChild(dl);
         bubble.appendChild(acts);
@@ -857,9 +858,9 @@
     var card = document.createElement('div');
     card.className = 'welcome-card';
     card.innerHTML = '<h2>👋 어서 와요, ' + escapeHtml(CONFIG.user.name) + '님!</h2>' +
-      '<p>아래 칩으로 부를 AI를 고르고 질문을 보내면 <b>지피티 · 클로드 · 제미나이</b>가 순서대로 이어서 답해요. ' +
-      '<b>⚔️ 토론</b>을 누르면 찬성·반대 역할을 나눠 서로 반박하고, <b>🔁 무제한</b>을 누르면 다음 라운드가 자동으로 이어져요. ' +
-      '<b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요. (⚙️ 설정 → 응답 방식에서 동시 응답과 순차 응답을 바꿀 수 있어요.)</p>';
+      '<p>아래 칩으로 부를 AI를 고르고 질문을 보내면 <b>지피티 · 클로드 · 제미나이</b>가 원탁에서 순서대로 이어서 답해요. ' +
+      '<b>⚔️ 토론</b>을 누르면 고른 AI들이 한 주제로 서로 다른 시각을 보태며 토론하고(기본은 자유 토론), <b>🔁 무제한</b>을 누르면 다음 라운드가 자동으로 이어져요. ' +
+      '<b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요. (⚙️ 설정 → 응답 방식에서 순차·동시, 토론 방식에서 자유 토론·찬반 역할을 바꿀 수 있어요.)</p>';
     wrap.appendChild(card);
 
     if (!hasApiKey()) {
@@ -1606,7 +1607,7 @@
     }
   }
 
-  /* 토론 역할 자동 배정: 1번째=찬성·옹호, 2번째=반대·비판, 3번째부터=중재·핵심 반론 */
+  /* 토론 역할 자동 배정(찬반 역할 모드 'roles'): 1번째=찬성·옹호, 2번째=반대·비판, 3번째부터=중재·핵심 반론 */
   function debateRoleFor(index, total) {
     if (total <= 1) {
       return {
@@ -1632,18 +1633,40 @@
     };
   }
 
+  /* 자유 토론(free) 모드 규칙 — 역할 배정 없이 자기 생각대로, 다만 앞 발언과 다른 시각·보완·반론을 하나씩 */
+  function freeDebateRules() {
+    return [
+      '■ 토론 규칙:',
+      '- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.',
+      '- 역할 배정은 없어요. 각자 자기 진짜 생각대로 자연스럽게 말하되, 앞선 발언자와 똑같은 말만 반복하지 말고 반드시 다른 시각이나 보완점·반론을 하나씩 보태 주세요.',
+      '- 앞선 발언자가 있으면 이름을 불러 이어받거나 정중히 반박해도 좋아요.',
+      '- 항상 친근한 존댓말로, 4~6문장 이내로 말하세요.',
+      '- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.'
+    ].join('\n');
+  }
+
   async function runOneDebateTurn(id, latest, lastUser, roundStatements, role) {
     var ch = CONFIG.characters[id];
     var model = state.settings.models[id];
-    role = role || debateRoleFor(roundStatements ? roundStatements.length : 0, 3);
+    var isRoles = getDebateStyle() === 'roles';
+    if (isRoles) { role = role || debateRoleFor(roundStatements ? roundStatements.length : 0, 3); }
+    var roleShort = (isRoles && role) ? role.short : '';
     var parts = [];
-    parts.push('지금은 3대 AI 단톡방의 토론 시간이에요. 당신(' + ch.name + ')의 이번 역할은 "' + role.label + '"이에요.');
+    if (isRoles) {
+      parts.push('지금은 Roundtable 원탁 회의실의 토론 시간이에요. 당신(' + ch.name + ')의 이번 역할은 "' + role.label + '"이에요.');
+    } else {
+      parts.push('지금은 Roundtable 원탁 회의실의 자유 토론 시간이에요. 당신(' + ch.name + ')은 역할 배정 없이 자신의 진짜 생각대로 자연스럽게 발언해요.');
+    }
     if (lastUser && lastUser.text) {
       parts.push('■ 토론 주제(사용자의 질문): ' + lastUser.text);
     } else {
       parts.push('■ 토론 주제: 지금 대화에서 가장 최근에 다룬 주제 하나에만 집중하세요.');
     }
-    parts.push('■ 토론 규칙:\n- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.\n- 앞선 발언자의 주장은 이름을 불러 직접 반박하세요.\n- 항상 친근한 존댓말로, 4~6문장 이내로 말하세요.\n- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.\n' + role.guide);
+    if (isRoles) {
+      parts.push('■ 토론 규칙:\n- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.\n- 앞선 발언자의 주장은 이름을 불러 직접 반박하세요.\n- 항상 친근한 존댓말로, 4~6문장 이내로 말하세요.\n- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.\n' + role.guide);
+    } else {
+      parts.push(freeDebateRules());
+    }
     var answerLines = [];
     CONFIG.aiOrder.forEach(function (sid) {
       if (latest && latest[sid] && latest[sid].text) { answerLines.push('[' + CONFIG.characters[sid].name + '] ' + latest[sid].text); }
@@ -1654,7 +1677,9 @@
         return '[' + CONFIG.characters[s.speaker].name + '] ' + s.text;
       }).join('\n\n'));
     }
-    parts.push('■ 당신(' + ch.name + ')의 차례 — "' + role.label + '" 역할로 발언해 주세요.');
+    parts.push(isRoles
+      ? ('■ 당신(' + ch.name + ')의 차례 — "' + role.label + '" 역할로 발언해 주세요.')
+      : ('■ 당신(' + ch.name + ')의 차례 — 자기 생각을 자연스럽게 말해 주세요.'));
 
     var apiMessages = [
       { role: 'system', content: ch.systemPrompt },
@@ -1669,7 +1694,7 @@
         maxTokens: CONFIG.maxTokens,
         onDelta: function (piece, full) {
           if (!msg) {
-            msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', debateRole: role.short, text: '', modelId: model, ts: Date.now() };
+            msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', debateRole: roleShort, text: '', modelId: model, ts: Date.now() };
             addStreamingMessage(msg);
           }
           msg.text = full;
@@ -1679,7 +1704,7 @@
       if (!msg) {
         var clean = stripNamePrefix(trimStr(fullText));
         if (clean) {
-          msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', debateRole: role.short, text: clean, modelId: model, ts: Date.now() };
+          msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', debateRole: roleShort, text: clean, modelId: model, ts: Date.now() };
           pushMessage(msg);
         } else {
           pushMessage({ id: uid(), role: 'assistant', speaker: id, kind: 'error', text: '토론 응답이 비어 있어요. 다시 시도해 주세요.', modelId: model, ts: Date.now() });
@@ -1733,19 +1758,30 @@
     return { latest: latest, lastUser: lastUser };
   }
 
-  /* 토론 1라운드: 발화 순서는 랜덤, 역할은 순서대로 자동 배정 */
+  /* 토론 1라운드: 발화 순서는 랜덤.
+   * - 자유 토론('free', 기본): 역할 배정 없이 '⚔️ 자유 토론 시작 · 발화 순서: ...'
+   * - 찬반 역할('roles'): 순서대로 찬성·반대·중재 역할을 자동 배정 */
   async function runDebateRound(selected, ctx, roundLabel) {
+    var style = getDebateStyle();
     var order = shuffle(selected.slice());
-    var roleBadges = order.map(function (id, idx) {
-      return CONFIG.characters[id].name + '(' + debateRoleFor(idx, order.length).short + ')';
-    }).join(' → ');
-    var head = roundLabel ? '🔁 ' + roundLabel + ' · ' : '⚔️ 토론 시작 · ';
-    pushMessage({ id: uid(), role: 'system', kind: 'system', speaker: 'system', text: head + '역할 배정: ' + roleBadges, ts: Date.now() });
+    var sysText;
+    if (style === 'roles') {
+      var roleBadges = order.map(function (id, idx) {
+        return CONFIG.characters[id].name + '(' + debateRoleFor(idx, order.length).short + ')';
+      }).join(' → ');
+      var head = roundLabel ? '🔁 ' + roundLabel + ' · ' : '⚔️ 토론 시작 · ';
+      sysText = head + '역할 배정: ' + roleBadges;
+    } else {
+      var orderNames = order.map(function (id) { return CONFIG.characters[id].name; }).join(' → ');
+      sysText = '⚔️ 자유 토론 시작 · 발화 순서: ' + orderNames;
+      if (roundLabel) { sysText = '🔁 ' + roundLabel + ' · ' + sysText; }
+    }
+    pushMessage({ id: uid(), role: 'system', kind: 'system', speaker: 'system', text: sysText, ts: Date.now() });
 
     var roundStatements = [];
     for (var k = 0; k < order.length; k++) {
       var id = order[k];
-      var role = debateRoleFor(k, order.length);
+      var role = style === 'roles' ? debateRoleFor(k, order.length) : null;
       var res = await runOneDebateTurn(id, ctx.latest, ctx.lastUser, roundStatements, role);
       if (res && res.ok && res.text) {
         roundStatements.push({ speaker: id, text: res.text });
@@ -2076,6 +2112,7 @@
     buildModelSelects();
     $('settingsModelImage').value = state.settings.models.image || '';
     $('settingsReplyMode').value = getReplyMode();
+    $('settingsDebateStyle').value = getDebateStyle();
     $('keyStatus').hidden = true;
     $('keyStatus').textContent = '';
     $('keyStatus').className = 'key-status';
@@ -2107,6 +2144,8 @@
     state.settings.models = models;
     var replyModeEl = $('settingsReplyMode');
     state.settings.replyMode = (replyModeEl && replyModeEl.value === 'parallel') ? 'parallel' : 'sequential';
+    var debateStyleEl = $('settingsDebateStyle');
+    state.settings.debateStyle = (debateStyleEl && debateStyleEl.value === 'roles') ? 'roles' : 'free';
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -2190,7 +2229,7 @@
     $('lightboxCaption').textContent = caption || '';
     var save = $('lightboxSave');
     save.href = src;
-    save.setAttribute('download', downloadName || 'ai-office-image.jpg');
+    save.setAttribute('download', downloadName || 'roundtable-image.jpg');
     $('lightbox').hidden = false;
   }
   function closeLightbox() {
@@ -2265,20 +2304,12 @@
 
     // 방 크게 보기
     function zoomRoom() {
-      var scene = CONFIG.scenes[state.ui.scene] || CONFIG.scenes.office;
-      openLightbox(scene.image, scene.caption, scene.key + '.jpg');
+      var scene = CONFIG.scenes.meeting || CONFIG.scenes[Object.keys(CONFIG.scenes)[0]];
+      openLightbox(scene.image, scene.caption, 'roundtable-meeting.jpg');
     }
     $('btnZoomRoom').addEventListener('click', zoomRoom);
     $('btnRoomZoom').addEventListener('click', zoomRoom);
     $('roomImg').addEventListener('click', zoomRoom);
-
-    // scene switch
-    Array.prototype.forEach.call(document.querySelectorAll('.scene-btn'), function (b) {
-      b.addEventListener('click', function () {
-        var key = b.getAttribute('data-scene');
-        if (key !== state.ui.scene) { setScene(key); }
-      });
-    });
 
     // room overlay 캐릭터 터치
     $('roomOverlay').addEventListener('click', function (e) {
@@ -2304,7 +2335,7 @@
         var zoomBtn = t.closest('[data-zoom-msg]');
         if (zoomBtn) {
           var zm = findMessage(zoomBtn.getAttribute('data-zoom-msg'));
-          if (zm && zm.image) { openLightbox(zm.image, zm.imageAlt || '생성 이미지', 'ai-office-' + zm.id + '.jpg'); }
+          if (zm && zm.image) { openLightbox(zm.image, zm.imageAlt || '생성 이미지', 'roundtable-' + zm.id + '.jpg'); }
           return;
         }
         var copyBtn = t.closest('[data-copy-msg]');
@@ -2370,7 +2401,7 @@
     setupSettings();
     setupModalsAndMisc();
 
-    setScene(state.ui.scene);
+    setScene();
     setExpanded(state.ui.expanded, true);
     updateChips();
     updateKeyDot();
@@ -2410,6 +2441,7 @@
     window.__AI_OFFICE_TEST__.stopAutoDebate = stopAutoDebate;
     window.__AI_OFFICE_TEST__.shuffle = shuffle;
     window.__AI_OFFICE_TEST__.getReplyMode = getReplyMode;
+    window.__AI_OFFICE_TEST__.getDebateStyle = getDebateStyle;
     window.__AI_OFFICE_TEST__.runChatPipeline = runChatPipeline;
   }
 

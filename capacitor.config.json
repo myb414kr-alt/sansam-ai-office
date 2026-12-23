@@ -1,6 +1,6 @@
 {
   "appId": "com.sansam.aioffice",
-  "appName": "산삼의 AI 오피스",
+  "appName": "Roundtable",
   "webDir": "www",
   "server": {
     "androidScheme": "https"
