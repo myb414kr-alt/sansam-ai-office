@@ -7,9 +7,14 @@
 
   var AI_OFFICE_CONFIG = {
     appName: '산삼의 AI 오피스',
-    version: '1.0.0',
-    maxTokens: 900,
+    version: '1.1.0',
+    maxTokens: 2400,
+    leaderMaxTokens: 1200,
     maxMessages: 60,
+    autoDebate: {
+      maxRounds: 15,
+      delayMs: 1800
+    },
     storage: {
       settings: 'ai-office.settings.v1',
       messages: 'ai-office.messages.v1',
@@ -41,15 +46,14 @@
         tint: '#eaf7f2',
         defaultModel: 'openai/gpt-6.2-astra',
         presets: [
+          'openai/gpt-6-luna',
           'openai/gpt-6.2-astra',
           'openai/gpt-6.3-astra',
           'openai/gpt-6.2-astra-pro',
           'openai/gpt-4o-mini',
-          'openai/gpt-4o',
-          'nvidia/nemotron-3-ultra-550b-a55b:free',
-          'openrouter/free'
+          'openai/gpt-4o'
         ],
-        systemPrompt: '당신은 3대 AI 단톡방의 멤버 "지피티(GPT)"예요. 사용자의 이름은 산삼이에요. 친근하고 명확하게, 핵심부터 먼저 말하고 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게, 필요하면 짧은 목록을 써요. 다른 AI의 답변이 대화에 보이면 자연스럽게 이어받되, 당신의 관점을 분명히 말해요. 이모지는 꼭 필요할 때만 조금 써요.'
+        systemPrompt: '당신은 3대 AI 단톡방의 멤버 "지피티(GPT)"예요. 사용자의 이름은 산삼이에요. 항상 친근한 존댓말(해요체)로, 핵심부터 먼저 명확하게 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게, 필요하면 짧은 목록을 써요. 답변 맨 앞에 [지피티], [GPT], [ChatGPT] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 다른 AI의 답변이 대화에 보이면 자연스럽게 이어받되, 당신의 관점을 분명히 말해요. 이모지는 꼭 필요할 때만 조금 써요.'
       },
       claude: {
         id: 'claude',
@@ -62,15 +66,14 @@
         tint: '#fbf1ec',
         defaultModel: 'anthropic/claude-opus-5.5',
         presets: [
+          'anthropic/claude-haiku-5.5',
           'anthropic/claude-opus-5.5',
           'anthropic/claude-opus-5.6',
           'anthropic/claude-sonnet-5.5',
           'anthropic/claude-sonnet-5.6',
-          'anthropic/claude-opus-5',
-          'google/gemma-4-31b-it:free',
-          'openrouter/free'
+          'anthropic/claude-opus-5'
         ],
-        systemPrompt: '당신은 3대 AI 단톡방의 멤버 "클로드(Claude)"예요. 사용자의 이름은 산삼이에요. 차분하고 균형 있게, 근거와 주의점을 함께 짚으며 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 다른 AI의 답변이 대화에 보이면 필요한 부분은 보완하고 다른 의견은 정중히 반박해요.'
+        systemPrompt: '당신은 3대 AI 단톡방의 멤버 "클로드(Claude)"예요. 사용자의 이름은 산삼이에요. 항상 친근한 존댓말(해요체)로, 차분하고 균형 있게 근거와 주의점을 함께 짚으며 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [클로드], [Claude] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 다른 AI의 답변이 대화에 보이면 필요한 부분은 보완하고 다른 의견은 정중히 반박해요.'
       },
       gemini: {
         id: 'gemini',
@@ -83,14 +86,14 @@
         tint: '#f1f0fc',
         defaultModel: 'google/gemini-4-hydrogen',
         presets: [
+          'google/gemini-3.1-flash-lite',
+          'google/gemini-2.5-flash-lite',
           'google/gemini-4-hydrogen',
           'google/gemini-4-neon',
           'google/gemini-4-carbon',
-          'google/gemini-4-argon',
-          'z-ai/glm-5.3:free',
-          'openrouter/free'
+          'google/gemini-4-argon'
         ],
-        systemPrompt: '당신은 3대 AI 단톡방의 멤버 "제미나이(Gemini)"예요. 사용자의 이름은 산삼이에요. 밝고 실용적으로, 바로 쓸 수 있는 아이디어와 예시를 곁들여 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 다른 AI의 답변이 대화에 보이면 재미있게 이어받거나 색다른 각도를 더해요.'
+        systemPrompt: '당신은 3대 AI 단톡방의 멤버 "제미나이(Gemini)"예요. 사용자의 이름은 산삼이에요. 항상 친근한 존댓말(해요체)로, 밝고 실용적으로 바로 쓸 수 있는 아이디어와 예시를 곁들여 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [제미나이], [Gemini] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 다른 AI의 답변이 대화에 보이면 재미있게 이어받거나 색다른 각도를 더해요.'
       },
       leader: {
         id: 'leader',
@@ -103,13 +106,14 @@
         tint: '#3a3f48',
         defaultModel: 'anthropic/claude-sonnet-5.5',
         presets: [
+          'anthropic/claude-haiku-5.5',
           'anthropic/claude-sonnet-5.5',
           'anthropic/claude-sonnet-5.6',
           'anthropic/claude-opus-5.5',
-          'openai/gpt-6.2-astra',
-          'openrouter/free'
+          'openai/gpt-6-luna',
+          'openai/gpt-6.2-astra'
         ],
-        systemPrompt: '당신은 3대 AI 단톡방의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지피티·클로드·제미나이의 답변을 꼼꼼히 읽고, 공통점을 묶어 결론을 짧고 분명하게 정리해요. 반드시 한국어로, 1~2문장(한 줄 결론)으로 핵심만 말해요. "결론:" 같은 접두어 없이 바로 결론만 말하고, 필요하면 다음 행동 하나만 덧붙여요.'
+        systemPrompt: '당신은 3대 AI 단톡방의 "팀장"이에요. 사용자의 이름은 산삼이에요. 항상 친근한 존댓말(해요체)로 말해요. 지피티·클로드·제미나이의 답변을 꼼꼼히 읽고, 공통점을 묶어 결론을 짧고 분명하게 정리해요. 반드시 한국어로, 1~2문장(한 줄 결론)으로 핵심만 말해요. "결론:" 같은 접두어나 [팀장] 같은 이름 접두어 없이 바로 결론만 말하고, 필요하면 다음 행동 하나만 덧붙여요.'
       }
     },
     aiOrder: ['gpt', 'claude', 'gemini'],
@@ -128,20 +132,22 @@
       'google/gemini-2.5-flash-image',
       'openai/gpt-5.4-image-2'
     ],
-    /* 잔액 $0인 키로도 테스트할 수 있는 OpenRouter :free 모델 조합.
-     * (OpenRouter 무료 티어 요청 한도가 적용돼요. 이미지 생성은 유료 크레딧이 필요해요.) */
-    freeTestModels: {
-      gpt: 'nvidia/nemotron-3-ultra-550b-a55b:free',
-      claude: 'google/gemma-4-31b-it:free',
-      gemini: 'z-ai/glm-5.3:free',
-      leader: 'openrouter/free'
-    },
-    /* 사진(이미지) 입력을 지원하지 않는 모델 — 이미지 대신 안내 문구만 보내요. */
-    textOnlyModels: [
-      'nvidia/nemotron-3-ultra-550b-a55b:free',
-      'z-ai/glm-5.3:free'
+    /* 가성비 유료 모델 프리셋 (설정의 모델 입력칸 목록 맨 위에 보여요).
+     * 기존 사용자가 localStorage에 저장해 둔 모델/키 설정은 그대로 유지돼요. */
+    budgetPresets: [
+      'openai/gpt-6-luna',
+      'anthropic/claude-haiku-5.5',
+      'google/gemini-3.1-flash-lite',
+      'google/gemini-2.5-flash-lite'
     ],
+    /* 사진(이미지) 입력을 지원하지 않는 모델 — 이미지 대신 안내 문구만 보내요.
+     * 현재 기본 프리셋은 모두 사진 입력을 지원해요. */
+    textOnlyModels: [],
     modelLabels: {
+      'openai/gpt-6-luna': 'GPT-6 Luna',
+      'anthropic/claude-haiku-5.5': 'Haiku 5.5',
+      'google/gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite',
+      'google/gemini-2.5-flash-lite': 'Gemini 2.5 Flash Lite',
       'openai/gpt-6.2-astra': 'Astra',
       'openai/gpt-6.3-astra': 'Astra 6.3',
       'openai/gpt-6.2-astra-pro': 'Astra Pro',
@@ -162,11 +168,7 @@
       'google/gemini-3.1-flash-image': 'Nano Banana 2',
       'google/gemini-3-pro-image': 'Nano Banana Pro',
       'google/gemini-2.5-flash-image': 'Nano Banana',
-      'openai/gpt-5.4-image-2': 'GPT Image 2',
-      'nvidia/nemotron-3-ultra-550b-a55b:free': 'Nemotron Ultra (무료)',
-      'google/gemma-4-31b-it:free': 'Gemma 4 31B (무료)',
-      'z-ai/glm-5.3:free': 'GLM 5.3 (무료)',
-      'openrouter/free': 'Free Router (무료)'
+      'openai/gpt-5.4-image-2': 'GPT Image 2'
     },
     /* 각 장면에서 캐릭터 위 ••• 말풍선 / 이름표 / 터치 영역의 위치 (%).
      * office.jpg, meeting.jpg (1100x619) 기준으로 실측한 값입니다. */

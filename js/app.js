@@ -20,6 +20,19 @@
     });
   }
   function trimStr(s) { return String(s == null ? '' : s).trim(); }
+
+  /* 답변 맨 앞의 자기 이름 접두어([클로드], [지피티] 등) 제거 */
+  var NAME_PREFIX_RE = /^\s*\[(클로드|지피티|제미나이|GPT|Claude|Gemini|팀장|ChatGPT)\]\s*/i;
+  function stripNamePrefix(text) {
+    var s = String(text == null ? '' : text);
+    var guard = 0;
+    while (guard < 5 && NAME_PREFIX_RE.test(s)) {
+      s = s.replace(NAME_PREFIX_RE, '');
+      guard++;
+    }
+    return s;
+  }
+
   function isCoarsePointer() {
     try { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { return false; }
   }
@@ -57,7 +70,8 @@
     thinking: {},
     attachment: null,
     autoScroll: true,
-    streamRaf: {}
+    streamRaf: {},
+    autoDebate: { active: false, round: 0, timer: null, resolveWait: null, waiting: false }
   };
 
   /* ───────────────────────── persistence ───────────────────────── */
@@ -122,6 +136,7 @@
     arr.forEach(function (m) {
       if (m && typeof m === 'object' && typeof m.id === 'string' && typeof m.role === 'string') {
         delete m.streaming;
+        if (m.role === 'assistant' && typeof m.text === 'string') { m.text = stripNamePrefix(m.text); }
         out.push(m);
       }
     });
@@ -448,6 +463,9 @@
     var chipAll = $('chipAll');
     chipAll.classList.toggle('selected', allOn);
     chipAll.setAttribute('aria-pressed', allOn ? 'true' : 'false');
+    chipAll.title = allOn
+      ? '지피티·클로드·제미나이 모두 선택됨 — 다시 누르면 전체 해제'
+      : '지피티·클로드·제미나이 모두 부르기';
 
     var leader = $('chipLeader');
     leader.classList.toggle('selected', !!state.ui.leader);
@@ -485,6 +503,18 @@
     if (!anyOn) { toast('선택된 AI가 없어요. 필요하면 칩을 다시 눌러 켜 주세요.'); }
   }
 
+  function toggleAllCharacters() {
+    var allOn = CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; });
+    var next = !allOn;
+    CONFIG.aiOrder.forEach(function (id) { state.ui.selected[id] = next; });
+    saveUi();
+    updateChips();
+    dismissTip();
+    toast(next
+      ? '✦ 전체 선택 — 지피티·클로드·제미나이를 모두 불러요.'
+      : '전체 선택을 해제했어요. 부를 AI를 골라 주세요.');
+  }
+
   function updateChipArrows() {
     var s = $('chipsScroll');
     if (!s) { return; }
@@ -520,10 +550,7 @@
     window.addEventListener('resize', function () { setTimeout(updateChipArrows, 120); });
     setTimeout(updateChipArrows, 60);
 
-    $('chipAll').addEventListener('click', function () {
-      CONFIG.aiOrder.forEach(function (id) { state.ui.selected[id] = true; });
-      saveUi(); updateChips(); dismissTip();
-    });
+    $('chipAll').addEventListener('click', function () { toggleAllCharacters(); });
     $('chipLeader').addEventListener('click', function () {
       state.ui.leader = !state.ui.leader;
       saveUi(); updateChips(); dismissTip();
@@ -535,6 +562,8 @@
       toast(state.ui.imageMode ? '🎨 이미지 모드 — 보내면 ' + getModelLabel(state.settings.models.image) + '로 그려요.' : '🎨 이미지 모드를 껐어요.');
     });
     $('chipDebate').addEventListener('click', function () { runDebate(); });
+    $('chipAutoDebate').addEventListener('click', function () { startAutoDebate(); });
+    $('btnStopAutoDebate').addEventListener('click', function () { stopAutoDebate('user'); });
   }
 
   /* ───────────────────────── drawer ───────────────────────── */
@@ -676,7 +705,9 @@
       if (msg.kind === 'debate' || msg.kind === 'summary' || msg.kind === 'image') {
         var kChip = document.createElement('span');
         kChip.className = 'model-chip kind-chip';
-        kChip.textContent = msg.kind === 'debate' ? '토론' : (msg.kind === 'summary' ? '총괄' : '이미지');
+        kChip.textContent = msg.kind === 'debate'
+          ? (msg.debateRole ? '토론 · ' + msg.debateRole : '토론')
+          : (msg.kind === 'summary' ? '총괄' : '이미지');
         head.appendChild(kChip);
       }
     }
@@ -815,7 +846,8 @@
     card.className = 'welcome-card';
     card.innerHTML = '<h2>👋 어서 와요, ' + escapeHtml(CONFIG.user.name) + '님!</h2>' +
       '<p>아래 칩으로 부를 AI를 고르고 질문을 보내면 <b>지피티 · 클로드 · 제미나이</b>가 동시에 답해요. ' +
-      '<b>⚔️ 토론</b>을 누르면 서로 반박하고, <b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요.</p>';
+      '<b>⚔️ 토론</b>을 누르면 찬성·반대 역할을 나눠 서로 반박하고, <b>🔁 무제한</b>을 누르면 다음 라운드가 자동으로 이어져요. ' +
+      '<b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요.</p>';
     wrap.appendChild(card);
 
     if (!hasApiKey()) {
@@ -1059,6 +1091,38 @@
     return new AppError('api', '요청을 처리하지 못했어요 (HTTP ' + status + ')' + (detail ? ': ' + detail : ''), '');
   }
 
+  /* 응답 본문이 비었을 때 원인을 알 수 있는 오류로 바꿔 줘요. */
+  function finalizeCompletion(content, finishReason) {
+    var text = String(content == null ? '' : content);
+    var reason = String(finishReason || '');
+    if (trimStr(text)) { return text; }
+    if (reason === 'length') {
+      throw new AppError('length', '토큰 한도 도달로 응답이 비었어요. 다시 시도하거나 ⚙️ 설정에서 다른 모델을 골라 주세요.', 'model');
+    }
+    if (reason === 'content_filter') {
+      throw new AppError('filter', '안전 정책(content_filter) 때문에 모델이 응답을 비웠어요. 표현을 조금 바꿔 다시 보내 주세요.', '');
+    }
+    if (reason === 'error') {
+      throw new AppError('api', '모델이 오류로 응답을 끝내지 못했어요 (finish_reason: error). 다시 시도해 주세요.', '');
+    }
+    throw new AppError('empty', '응답이 비어 있어요' + (reason ? ' (finish_reason: ' + reason + ')' : ' (finish_reason 없음)') + '. 다시 한 번 시도해 주세요.', '');
+  }
+
+  function choiceErrorMessage(choice, json) {
+    var ce = choice && choice.error;
+    if (ce) {
+      if (typeof ce === 'string') { return ce; }
+      if (ce.message) { return String(ce.message); }
+      if (ce.code) { return String(ce.code); }
+    }
+    var je = json && json.error;
+    if (je) {
+      if (typeof je === 'string') { return je; }
+      if (je.message) { return String(je.message); }
+    }
+    return 'finish_reason=error';
+  }
+
   function streamChat(opts) {
     var apiKey = trimStr(state.settings.apiKey);
     var body = {
@@ -1085,16 +1149,23 @@
       if (contentType.indexOf('text/event-stream') === -1) {
         // 스트리밍이 아닌 JSON 응답으로 온 경우
         return res.json().then(function (data) {
-          if (data && data.error) {
+          if (data && data.error && !(data.choices && data.choices.length)) {
             throw new AppError('api', (data.error.message || 'OpenRouter 오류가 발생했어요.'), '');
           }
           var ch = data && data.choices && data.choices[0];
+          if (ch && ch.error) {
+            throw new AppError('api', '모델 오류: ' + choiceErrorMessage(ch, data), '');
+          }
+          var finishReason = ch && ch.finish_reason ? String(ch.finish_reason) : '';
+          if (finishReason === 'error') {
+            throw new AppError('api', '모델이 응답을 끝내지 못했어요 (finish_reason: error). 다시 시도해 주세요.', '');
+          }
           var content = ch && ch.message ? ch.message.content : '';
           if (Array.isArray(content)) {
             content = content.map(function (p) { return (p && typeof p.text === 'string') ? p.text : ''; }).join('');
           }
-          content = String(content || '');
-          if (content && opts.onDelta) { opts.onDelta(content, content); }
+          content = finalizeCompletion(content, finishReason);
+          if (opts.onDelta) { opts.onDelta(content, content); }
           return content;
         });
       }
@@ -1102,40 +1173,59 @@
       var decoder = new TextDecoder('utf-8');
       var buffer = '';
       var full = '';
+      var finishReason = '';
+      function handleLine(rawLine) {
+        var line = String(rawLine || '').trim();
+        if (!line || line.charAt(0) === ':') { return; }
+        if (line.indexOf('data:') !== 0) { return; }
+        var payload = line.slice(5).trim();
+        if (!payload || payload === '[DONE]') { return; }
+        var json;
+        try { json = JSON.parse(payload); } catch (e) { return; }
+        if (json.error) {
+          var jem = typeof json.error === 'string' ? json.error : (json.error.message || json.error.code || 'OpenRouter 스트림 오류가 발생했어요.');
+          throw new AppError('api', 'OpenRouter 오류: ' + jem, '');
+        }
+        var choice = json.choices && json.choices[0];
+        if (!choice) { return; }
+        if (choice.error) {
+          throw new AppError('api', '모델 오류: ' + choiceErrorMessage(choice, json), '');
+        }
+        if (choice.finish_reason) {
+          finishReason = String(choice.finish_reason);
+          if (finishReason === 'error') {
+            throw new AppError('api', '모델이 응답을 끝내지 못했어요 (finish_reason: error). 다시 시도해 주세요.', '');
+          }
+        }
+        var delta = choice.delta || choice.message || {};
+        var piece = '';
+        if (typeof delta.content === 'string') {
+          piece = delta.content;
+        } else if (Array.isArray(delta.content)) {
+          for (var j = 0; j < delta.content.length; j++) {
+            var p = delta.content[j];
+            if (p && p.type === 'text' && typeof p.text === 'string') { piece += p.text; }
+          }
+        }
+        if (piece) {
+          full += piece;
+          if (opts.onDelta) { opts.onDelta(piece, full); }
+        }
+      }
       function pump() {
         return reader.read().then(function (chunk) {
-          if (chunk.done) { return full; }
+          if (chunk.done) {
+            if (buffer) {
+              var rest = buffer.split('\n');
+              buffer = '';
+              for (var r = 0; r < rest.length; r++) { handleLine(rest[r]); }
+            }
+            return finalizeCompletion(full, finishReason);
+          }
           buffer += decoder.decode(chunk.value, { stream: true });
           var lines = buffer.split('\n');
           buffer = lines.pop();
-          for (var i = 0; i < lines.length; i++) {
-            var line = lines[i].trim();
-            if (!line || line.charAt(0) === ':') { continue; }
-            if (line.indexOf('data:') !== 0) { continue; }
-            var payload = line.slice(5).trim();
-            if (!payload || payload === '[DONE]') { continue; }
-            var json;
-            try { json = JSON.parse(payload); } catch (e) { continue; }
-            if (json.error) {
-              throw new AppError('api', (json.error.message || 'OpenRouter 스트림 오류가 발생했어요.'), '');
-            }
-            var choice = json.choices && json.choices[0];
-            if (!choice) { continue; }
-            var delta = choice.delta || choice.message || {};
-            var piece = '';
-            if (typeof delta.content === 'string') {
-              piece = delta.content;
-            } else if (Array.isArray(delta.content)) {
-              for (var j = 0; j < delta.content.length; j++) {
-                var p = delta.content[j];
-                if (p && p.type === 'text' && typeof p.text === 'string') { piece += p.text; }
-              }
-            }
-            if (piece) {
-              full += piece;
-              if (opts.onDelta) { opts.onDelta(piece, full); }
-            }
-          }
+          for (var i = 0; i < lines.length; i++) { handleLine(lines[i]); }
           return pump();
         });
       }
@@ -1238,10 +1328,14 @@
   function updateBusyUI() {
     var send = $('btnSend');
     var debate = $('chipDebate');
+    var autoBtn = $('chipAutoDebate');
+    var ad = state.autoDebate;
     if (send) { send.disabled = !!state.busy; }
-    if (debate) { debate.disabled = !!state.busy; }
+    if (debate) { debate.disabled = !!state.busy || !!(ad && ad.active); }
+    if (autoBtn) { autoBtn.disabled = !!state.busy && !(ad && ad.active); }
     var app = $('app');
     if (app) { app.classList.toggle('busy', !!state.busy); }
+    setAutoDebateUI();
   }
 
   function shuffle(arr) {
@@ -1255,6 +1349,8 @@
   }
 
   async function handleSend() {
+    // 사용자가 직접 새 메시지를 보내면 진행 중인 무제한 토론은 자동 정지
+    if (state.autoDebate.active) { stopAutoDebate('manual'); }
     if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다려 주세요.'); return; }
     var input = $('input');
     var text = trimStr(input.value);
@@ -1361,7 +1457,7 @@
         onDelta: onDelta
       });
       if (!msg) {
-        var clean = trimStr(fullText);
+        var clean = stripNamePrefix(trimStr(fullText));
         if (clean) {
           msg = { id: uid(), role: 'assistant', speaker: id, kind: 'chat', text: clean, modelId: model, ts: Date.now() };
           pushMessage(msg);
@@ -1370,13 +1466,18 @@
           return { ok: false, error: new AppError('empty', '빈 응답', '') };
         }
       } else {
-        msg.text = trimStr(fullText || msg.text);
+        msg.text = stripNamePrefix(trimStr(fullText || msg.text));
+        if (!trimStr(msg.text)) {
+          removeMessage(msg.id);
+          msg = null;
+          throw new AppError('empty', '응답이 비어 있어요. 다시 한 번 시도해 주세요.', '');
+        }
         finishStreamingMessage(msg);
       }
       return { ok: true, text: msg.text };
     } catch (err) {
       if (msg) {
-        var hadText = trimStr(msg.text);
+        var hadText = stripNamePrefix(trimStr(msg.text));
         if (hadText) {
           msg.text = hadText;
           stopStreamUpdate(msg);
@@ -1408,9 +1509,9 @@
     });
     var instruction;
     if (opts.kind === 'debate') {
-      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요.';
+      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. 친근한 존댓말로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     } else {
-      instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요.';
+      instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요. 친근한 존댓말로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     }
     var apiMessages = [
       { role: 'system', content: CONFIG.characters.leader.systemPrompt },
@@ -1422,7 +1523,7 @@
       var fullText = await streamChat({
         model: model,
         messages: apiMessages,
-        maxTokens: 400,
+        maxTokens: CONFIG.leaderMaxTokens || 1200,
         onDelta: function (piece, full) {
           if (!msg) {
             msg = { id: uid(), role: 'assistant', speaker: 'leader', kind: 'summary', text: '', modelId: model, ts: Date.now() };
@@ -1433,7 +1534,7 @@
         }
       });
       if (!msg) {
-        var clean = trimStr(fullText);
+        var clean = stripNamePrefix(trimStr(fullText));
         msg = {
           id: uid(), role: 'assistant', speaker: 'leader', kind: 'summary',
           text: clean || '결론을 정리하지 못했어요. 다시 시도해 주세요.',
@@ -1441,13 +1542,18 @@
         };
         pushMessage(msg);
       } else {
-        msg.text = trimStr(fullText || msg.text);
+        msg.text = stripNamePrefix(trimStr(fullText || msg.text));
+        if (!trimStr(msg.text)) {
+          removeMessage(msg.id);
+          msg = null;
+          throw new AppError('empty', '결론을 정리하지 못했어요. 다시 시도해 주세요.', '');
+        }
         finishStreamingMessage(msg);
       }
       return msg.text;
     } catch (err) {
       if (msg) {
-        var hadText = trimStr(msg.text);
+        var hadText = stripNamePrefix(trimStr(msg.text));
         if (hadText) {
           msg.text = hadText;
           stopStreamUpdate(msg);
@@ -1469,23 +1575,55 @@
     }
   }
 
-  async function runOneDebateTurn(id, latest, lastUser, roundStatements) {
+  /* 토론 역할 자동 배정: 1번째=찬성·옹호, 2번째=반대·비판, 3번째부터=중재·핵심 반론 */
+  function debateRoleFor(index, total) {
+    if (total <= 1) {
+      return {
+        key: 'both', short: '찬반 종합', label: '찬반 양면 종합 검토',
+        guide: '- 한 가지 주제에만 집중해서 찬성 측의 가장 좋은 논거와 반대 측의 가장 좋은 논거를 모두 공정하게 짚어 주세요.\n- 앞서 나온 발언이 있으면 직접 반박하거나 보완해 주세요.\n- 마지막에 어느 쪽이 더 설득력 있는지 짧게 정리해 주세요.'
+      };
+    }
+    if (index === 0) {
+      return {
+        key: 'pro', short: '찬성', label: '찬성·옹호',
+        guide: '- 당신은 이번 라운드의 "찬성·옹호" 역할이에요. 하나의 논점(아래 토론 주제)에만 집중해서 그 주제를 지지하는 가장 설득력 있는 근거를 2~3가지 제시해 주세요.\n- 앞선 발언이 있으면 이름을 불러 직접 반박하고, 예상 반론도 미리 막아 주세요.'
+      };
+    }
+    if (index === 1) {
+      return {
+        key: 'con', short: '반대', label: '반대·비판',
+        guide: '- 당신은 이번 라운드의 "반대·비판" 역할이에요. 바로 앞 찬성 측 발언자의 주장에서 약점과 반대 근거를 2~3가지 짚고, 그 발언자를 이름으로 언급해 직접 반박해 주세요.\n- 다른 주제로 새지 말고 같은 주제에 대한 현실적인 반대 논거를 제시해 주세요.'
+      };
+    }
+    return {
+      key: 'moderator', short: '중재', label: '중재·핵심 반론',
+      guide: '- 당신은 이번 라운드의 "중재·핵심 반론" 역할이에요. 앞선 찬성·반대 주장을 한 줄로 정리한 뒤, 양쪽이 놓친 핵심 반론이나 더 나은 절충안을 1~2가지 제시해 주세요.\n- 앞선 발언자들의 이름을 불러 그 주장을 직접 반박하거나 보완해 주세요.'
+    };
+  }
+
+  async function runOneDebateTurn(id, latest, lastUser, roundStatements, role) {
     var ch = CONFIG.characters[id];
     var model = state.settings.models[id];
+    role = role || debateRoleFor(roundStatements ? roundStatements.length : 0, 3);
     var parts = [];
-    parts.push('지금은 3대 AI 단톡방의 토론 시간이에요. 아래 "각 AI의 최신 답변"을 읽고, 당신(' + ch.name + ')의 관점에서 다른 AI들의 주장을 비판·반박해 주세요.');
-    if (lastUser && lastUser.text) { parts.push('■ 사용자의 최신 질문: ' + lastUser.text); }
+    parts.push('지금은 3대 AI 단톡방의 토론 시간이에요. 당신(' + ch.name + ')의 이번 역할은 "' + role.label + '"이에요.');
+    if (lastUser && lastUser.text) {
+      parts.push('■ 토론 주제(사용자의 질문): ' + lastUser.text);
+    } else {
+      parts.push('■ 토론 주제: 지금 대화에서 가장 최근에 다룬 주제 하나에만 집중하세요.');
+    }
+    parts.push('■ 토론 규칙:\n- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.\n- 앞선 발언자의 주장은 이름을 불러 직접 반박하세요.\n- 항상 친근한 존댓말로, 4~6문장 이내로 말하세요.\n- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.\n' + role.guide);
     var answerLines = [];
     CONFIG.aiOrder.forEach(function (sid) {
-      if (latest[sid]) { answerLines.push('[' + CONFIG.characters[sid].name + '] ' + latest[sid].text); }
+      if (latest && latest[sid] && latest[sid].text) { answerLines.push('[' + CONFIG.characters[sid].name + '] ' + latest[sid].text); }
     });
-    parts.push('■ 각 AI의 최신 답변:\n' + answerLines.join('\n\n'));
-    if (roundStatements.length > 0) {
+    if (answerLines.length) { parts.push('■ 각 AI의 최신 답변:\n' + answerLines.join('\n\n')); }
+    if (roundStatements && roundStatements.length > 0) {
       parts.push('■ 이번 토론에서 앞서 나온 발언:\n' + roundStatements.map(function (s) {
         return '[' + CONFIG.characters[s.speaker].name + '] ' + s.text;
       }).join('\n\n'));
     }
-    parts.push('■ 당신(' + ch.name + ')의 발언:\n- 다른 AI들의 답변에서 약점이나 반대 관점을 2~3가지 짚어 주세요.\n- 앞서 나온 토론 발언이 있으면 그 주장도 직접 반박해 주세요.\n- 당신의 대안을 짧게 제시하고, 한국어로 4~6문장 이내로 말해 주세요.');
+    parts.push('■ 당신(' + ch.name + ')의 차례 — "' + role.label + '" 역할로 발언해 주세요.');
 
     var apiMessages = [
       { role: 'system', content: ch.systemPrompt },
@@ -1500,7 +1638,7 @@
         maxTokens: CONFIG.maxTokens,
         onDelta: function (piece, full) {
           if (!msg) {
-            msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', text: '', modelId: model, ts: Date.now() };
+            msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', debateRole: role.short, text: '', modelId: model, ts: Date.now() };
             addStreamingMessage(msg);
           }
           msg.text = full;
@@ -1508,22 +1646,27 @@
         }
       });
       if (!msg) {
-        var clean = trimStr(fullText);
+        var clean = stripNamePrefix(trimStr(fullText));
         if (clean) {
-          msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', text: clean, modelId: model, ts: Date.now() };
+          msg = { id: uid(), role: 'assistant', speaker: id, kind: 'debate', debateRole: role.short, text: clean, modelId: model, ts: Date.now() };
           pushMessage(msg);
         } else {
           pushMessage({ id: uid(), role: 'assistant', speaker: id, kind: 'error', text: '토론 응답이 비어 있어요. 다시 시도해 주세요.', modelId: model, ts: Date.now() });
           return { ok: false, text: '' };
         }
       } else {
-        msg.text = trimStr(fullText || msg.text);
+        msg.text = stripNamePrefix(trimStr(fullText || msg.text));
+        if (!trimStr(msg.text)) {
+          removeMessage(msg.id);
+          msg = null;
+          throw new AppError('empty', '토론 응답이 비어 있어요. 다시 시도해 주세요.', '');
+        }
         finishStreamingMessage(msg);
       }
       return { ok: true, text: msg.text };
     } catch (err) {
       if (msg) {
-        var hadText = trimStr(msg.text);
+        var hadText = stripNamePrefix(trimStr(msg.text));
         if (hadText) {
           msg.text = hadText;
           stopStreamUpdate(msg);
@@ -1542,13 +1685,7 @@
     }
   }
 
-  async function runDebate() {
-    if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다려 주세요.'); return; }
-    if (!hasApiKey()) { toast('먼저 OpenRouter API 키를 넣어 주세요.'); openSettings(); return; }
-
-    var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
-    if (selected.length === 0) { toast('토론할 AI를 한 명 이상 선택해 주세요.'); return; }
-
+  function collectDebateContext() {
     var latest = {};
     var i;
     for (i = state.messages.length - 1; i >= 0; i--) {
@@ -1557,41 +1694,182 @@
         if (!latest[m.speaker]) { latest[m.speaker] = m; }
       }
     }
-    if (Object.keys(latest).length === 0) {
-      toast('먼저 질문을 보내 답변을 받은 뒤 토론을 시작할 수 있어요.');
-      return;
-    }
+    if (Object.keys(latest).length === 0) { return null; }
     var lastUser = null;
     for (i = state.messages.length - 1; i >= 0; i--) {
       if (state.messages[i].role === 'user') { lastUser = state.messages[i]; break; }
     }
+    return { latest: latest, lastUser: lastUser };
+  }
 
+  /* 토론 1라운드: 발화 순서는 랜덤, 역할은 순서대로 자동 배정 */
+  async function runDebateRound(selected, ctx, roundLabel) {
     var order = shuffle(selected.slice());
-    var orderNames = order.map(function (id) { return CONFIG.characters[id].name; }).join(' → ');
-    pushMessage({ id: uid(), role: 'system', kind: 'system', speaker: 'system', text: '⚔️ 토론 시작 · 발화 순서: ' + orderNames, ts: Date.now() });
+    var roleBadges = order.map(function (id, idx) {
+      return CONFIG.characters[id].name + '(' + debateRoleFor(idx, order.length).short + ')';
+    }).join(' → ');
+    var head = roundLabel ? '🔁 ' + roundLabel + ' · ' : '⚔️ 토론 시작 · ';
+    pushMessage({ id: uid(), role: 'system', kind: 'system', speaker: 'system', text: head + '역할 배정: ' + roleBadges, ts: Date.now() });
+
+    var roundStatements = [];
+    for (var k = 0; k < order.length; k++) {
+      var id = order[k];
+      var role = debateRoleFor(k, order.length);
+      var res = await runOneDebateTurn(id, ctx.latest, ctx.lastUser, roundStatements, role);
+      if (res && res.ok && res.text) {
+        roundStatements.push({ speaker: id, text: res.text });
+      }
+    }
+    roundStatements.forEach(function (s) {
+      ctx.latest[s.speaker] = { text: s.text };
+    });
+    if (state.ui.leader && roundStatements.length > 0) {
+      var answers = roundStatements.map(function (s) { return { speaker: s.speaker, text: s.text }; });
+      await runLeaderSummary({
+        question: ctx.lastUser && ctx.lastUser.text ? ctx.lastUser.text : '',
+        answers: answers,
+        kind: 'debate'
+      });
+    }
+    return roundStatements;
+  }
+
+  async function runDebate() {
+    if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다려 주세요.'); return; }
+    if (state.autoDebate.active) { toast('무제한 토론이 진행 중이에요. 멈추려면 ⏹ 정지를 눌러 주세요.'); return; }
+    if (!hasApiKey()) { toast('먼저 OpenRouter API 키를 넣어 주세요.'); openSettings(); return; }
+
+    var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
+    if (selected.length === 0) { toast('토론할 AI를 한 명 이상 선택해 주세요.'); return; }
+
+    var ctx = collectDebateContext();
+    if (!ctx) {
+      toast('먼저 질문을 보내 답변을 받은 뒤 토론을 시작할 수 있어요.');
+      return;
+    }
 
     state.busy = true;
     updateBusyUI();
     state.autoScroll = true;
-    var roundStatements = [];
     try {
-      for (var k = 0; k < order.length; k++) {
-        var id = order[k];
-        var res = await runOneDebateTurn(id, latest, lastUser, roundStatements);
-        if (res && res.ok && res.text) {
-          roundStatements.push({ speaker: id, text: res.text });
-        }
-      }
-      if (state.ui.leader && roundStatements.length > 0) {
-        var answers = roundStatements.map(function (s) { return { speaker: s.speaker, text: s.text }; });
-        await runLeaderSummary({
-          question: lastUser && lastUser.text ? lastUser.text : '',
-          answers: answers,
-          kind: 'debate'
-        });
-      }
+      await runDebateRound(selected, ctx, '');
     } finally {
       state.busy = false;
+      updateBusyUI();
+    }
+  }
+
+  /* ───────────────────────── 🔁 무제한 자동 토론 ───────────────────────── */
+  function getAutoDebateConfig() {
+    var c = CONFIG.autoDebate || {};
+    return {
+      maxRounds: c.maxRounds > 0 ? c.maxRounds : 15,
+      delayMs: c.delayMs > 0 ? c.delayMs : 1800
+    };
+  }
+
+  function setAutoDebateUI() {
+    var ad = state.autoDebate;
+    var bar = $('autoDebateBar');
+    var text = $('autoDebateText');
+    var chip = $('chipAutoDebate');
+    if (chip) {
+      chip.classList.toggle('selected', !!ad.active);
+      chip.setAttribute('aria-pressed', ad.active ? 'true' : 'false');
+    }
+    if (bar) { bar.hidden = !ad.active; }
+    if (text && ad.active) {
+      var cfg = getAutoDebateConfig();
+      var line = '🔁 무제한 토론 · ' + ad.round + '/' + cfg.maxRounds + '라운드';
+      if (ad.waiting) { line += ' · 다음 라운드까지 ' + (cfg.delayMs / 1000).toFixed(1) + '초…'; }
+      else if (state.busy) { line += ' · 발언 중…'; }
+      text.textContent = line;
+    }
+  }
+
+  function stopAutoDebate(reason) {
+    var ad = state.autoDebate;
+    if (!ad.active && !ad.timer) { return false; }
+    var hadRound = ad.round;
+    var wasBusy = !!state.busy;
+    ad.active = false;
+    ad.waiting = false;
+    if (ad.timer) { clearTimeout(ad.timer); ad.timer = null; }
+    if (ad.resolveWait) {
+      var resume = ad.resolveWait;
+      ad.resolveWait = null;
+      try { resume(); } catch (e) { /* ignore */ }
+    }
+    setAutoDebateUI();
+    if (reason === 'manual') {
+      toast('⏹ 새 메시지를 보내서 무제한 토론을 멈췄어요.');
+    } else if (reason === 'user') {
+      toast(wasBusy
+        ? '⏹ 무제한 토론을 멈췄어요. 진행 중인 이번 라운드까지만 마쳐요.'
+        : '⏹ 무제한 토론을 멈췄어요 (' + hadRound + '라운드 진행).');
+    }
+    updateBusyUI();
+    return true;
+  }
+
+  async function startAutoDebate() {
+    var ad = state.autoDebate;
+    if (ad.active) { stopAutoDebate('user'); return; }
+    if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다렸다가 다시 눌러 주세요.'); return; }
+    if (!hasApiKey()) { toast('먼저 OpenRouter API 키를 넣어 주세요.'); openSettings(); return; }
+    var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
+    if (selected.length === 0) { toast('토론할 AI를 한 명 이상 선택해 주세요.'); return; }
+    var ctx = collectDebateContext();
+    if (!ctx) { toast('먼저 질문을 보내 답변을 받은 뒤 무제한 토론을 시작할 수 있어요.'); return; }
+
+    var cfg = getAutoDebateConfig();
+    ad.active = true;
+    ad.round = 0;
+    ad.waiting = false;
+    state.autoScroll = true;
+    setAutoDebateUI();
+    updateBusyUI();
+    toast('🔁 무제한 토론을 시작했어요 · 최대 ' + cfg.maxRounds + '라운드까지 자동으로 이어져요. (멈추려면 ⏹ 정지)');
+
+    while (ad.active && ad.round < cfg.maxRounds) {
+      ad.round++;
+      ad.waiting = false;
+      state.busy = true;
+      updateBusyUI();
+      setAutoDebateUI();
+      try {
+        await runDebateRound(selected, ctx, '무제한 토론 ' + ad.round + '/' + cfg.maxRounds + '라운드');
+      } catch (e) {
+        /* 각 발언의 오류는 말풍선으로 이미 표시돼요 */
+      } finally {
+        state.busy = false;
+        updateBusyUI();
+      }
+      if (!ad.active) { break; }
+      if (ad.round >= cfg.maxRounds) {
+        ad.active = false;
+        ad.waiting = false;
+        setAutoDebateUI();
+        updateBusyUI();
+        toast('⏸ 무제한 토론이 안전 상한(' + cfg.maxRounds + '라운드)에 도달해서 자동으로 멈췄어요. 계속하려면 🔁 무제한을 다시 눌러 주세요.');
+        break;
+      }
+      ad.waiting = true;
+      setAutoDebateUI();
+      await new Promise(function (resolve) {
+        ad.resolveWait = resolve;
+        ad.timer = setTimeout(function () {
+          ad.timer = null;
+          ad.resolveWait = null;
+          resolve();
+        }, cfg.delayMs);
+      });
+      ad.waiting = false;
+      if (!ad.active) { break; }
+    }
+    ad.waiting = false;
+    if (!ad.active) {
+      setAutoDebateUI();
       updateBusyUI();
     }
   }
@@ -1730,15 +2008,6 @@
     toast(state.settings.apiKey ? '설정을 저장했어요 ✓' : '저장했어요. API 키를 넣어야 AI가 답해요.');
   }
 
-  function applyFreeModels() {
-    var f = CONFIG.freeTestModels;
-    $('settingsModelGpt').value = f.gpt;
-    $('settingsModelClaude').value = f.claude;
-    $('settingsModelGemini').value = f.gemini;
-    $('settingsModelLeader').value = f.leader;
-    showKeyStatus('🆓 무료 테스트 모델을 채웠어요. 저장을 누르면 적용돼요. (이미지 생성 모델은 그대로예요 — 무료 이미지 모델은 없어요.)', 'ok');
-  }
-
   function resetModelFields() {
     $('settingsModelGpt').value = CONFIG.defaultModels.gpt;
     $('settingsModelClaude').value = CONFIG.defaultModels.claude;
@@ -1785,7 +2054,6 @@
     $('btnSettings').addEventListener('click', openSettings);
     $('btnSaveSettings').addEventListener('click', saveSettingsFromModal);
     $('btnResetModels').addEventListener('click', resetModelFields);
-    if ($('btnApplyFreeModels')) { $('btnApplyFreeModels').addEventListener('click', applyFreeModels); }
     $('btnTestKey').addEventListener('click', testKey);
     $('btnToggleKey').addEventListener('click', function () {
       var inp = $('settingsApiKey');
@@ -1838,6 +2106,7 @@
   }
 
   function clearChat() {
+    if (state.autoDebate.active || state.autoDebate.timer) { stopAutoDebate('silent'); }
     state.messages = [];
     saveMessages();
     $('chatList').innerHTML = '';
@@ -2011,6 +2280,14 @@
     window.__AI_OFFICE_TEST__.escapeHtml = escapeHtml;
     window.__AI_OFFICE_TEST__.parseApiError = parseApiError;
     window.__AI_OFFICE_TEST__.AppError = AppError;
+    window.__AI_OFFICE_TEST__.stripNamePrefix = stripNamePrefix;
+    window.__AI_OFFICE_TEST__.debateRoleFor = debateRoleFor;
+    window.__AI_OFFICE_TEST__.finalizeCompletion = finalizeCompletion;
+    window.__AI_OFFICE_TEST__.streamChat = streamChat;
+    window.__AI_OFFICE_TEST__.toggleAllCharacters = toggleAllCharacters;
+    window.__AI_OFFICE_TEST__.state = state;
+    window.__AI_OFFICE_TEST__.startAutoDebate = startAutoDebate;
+    window.__AI_OFFICE_TEST__.stopAutoDebate = stopAutoDebate;
   }
 
   if (document.readyState === 'loading') {
