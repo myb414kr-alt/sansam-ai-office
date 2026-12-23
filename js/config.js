@@ -51,21 +51,26 @@
       { id: 'google/gemini-4-carbon', tier: '플래그십' },
       { id: 'google/gemini-4-neon', tier: '플래그십' }
     ],
+    /* v1.4.1 팀장 전용 독립 모델 11종 — OpenAI·Anthropic·Google(Big 3) 제외,
+     * 2026-12-24 OpenRouter 실시간 API로 검증한 목록을 저렴 → 고성능 순으로 정렬했어요. */
     leader: [
-      { id: 'openai/gpt-6-luna', tier: '가성비', price: '$0.10/$0.50' },
-      { id: 'anthropic/claude-haiku-5.5', tier: '가성비', price: '$0.10/$0.50' },
-      { id: 'google/gemini-2.5-flash-lite', tier: '가성비', price: '$0.10/$0.40' },
-      { id: 'google/gemini-3.1-flash-lite', tier: '경량', price: '$0.25/$1.50' },
-      { id: 'anthropic/claude-sonnet-5.5', tier: '상급', price: '$2.00/$10.00' },
-      { id: 'anthropic/claude-sonnet-5.6', tier: '상급+', price: '$2.00/$10.00' },
-      { id: 'openai/gpt-6.2-astra', tier: '최상위' },
-      { id: 'anthropic/claude-opus-5.5', tier: '최상위+' }
+      { id: 'mistralai/mistral-nemo', tier: '초저가', price: '$0.029/$0.030' },
+      { id: 'deepseek/deepseek-v4.1-flash-1214', tier: '초가성비', price: '$0.020/$0.100' },
+      { id: 'upstage/solar-mini-4-5', tier: '가성비', note: '한국어 특화 · 기본값', price: '$0.030/$0.120' },
+      { id: 'qwen/qwen3.7-flash', tier: '가성비', price: '$0.030/$0.130' },
+      { id: 'meta-llama/llama-3.1-8b-instruct', tier: '경량', price: '$0.050/$0.080' },
+      { id: 'z-ai/glm-5.3-flash', tier: '경량+', price: '$0.075/$0.250' },
+      { id: 'deepseek/deepseek-v4-flash', tier: '표준', price: '$0.090/$0.180' },
+      { id: 'upstage/solar-pro4', tier: '표준+', note: '한국어 특화', price: '$0.150/$0.600' },
+      { id: 'meta-llama/llama-4-maverick', tier: '중상급', price: '$0.350/$1.000' },
+      { id: 'moonshotai/kimi-k2.5', tier: '상급', price: '$0.600/$3.000' },
+      { id: 'moonshotai/kimi-k3.1-pro', tier: '최상위', price: '$0.300/$8.000' }
     ]
   };
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.4.0',
+    version: '1.4.1',
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */
@@ -129,7 +134,7 @@
         tint: '#eaf7f2',
         defaultModel: 'openai/gpt-6-luna',
         presets: [],
-        systemPrompt: '당신은 Roundtable 원탁 회의실의 멤버 "지피티(GPT)"예요. 사용자의 이름은 산삼이에요. 핵심부터 먼저 명확하게 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게, 필요하면 짧은 목록을 써요. 답변 맨 앞에 [지피티], [GPT], [ChatGPT] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 당신의 관점은 분명히 말해요. 이모지는 꼭 필요할 때만 조금 써요.'
+        systemPrompt: '당신은 Roundtable 원탁 회의실의 멤버 "지피티(GPT)"예요. 사용자의 이름은 산삼이에요. 이 단톡방에는 발언을 정리·총괄하는 별도의 AI인 \'팀장\'이 함께 있어요. \'팀장\'의 메시지는 [팀장]으로 표시돼요. 핵심부터 먼저 명확하게 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게, 필요하면 짧은 목록을 써요. 답변 맨 앞에 [지피티], [GPT], [ChatGPT] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 당신의 관점은 분명히 말해요. 이모지는 꼭 필요할 때만 조금 써요.'
       },
       claude: {
         id: 'claude',
@@ -142,7 +147,7 @@
         tint: '#fbf1ec',
         defaultModel: 'anthropic/claude-haiku-5.5',
         presets: [],
-        systemPrompt: '당신은 Roundtable 원탁 회의실의 멤버 "클로드(Claude)"예요. 사용자의 이름은 산삼이에요. 차분하고 균형 있게 근거와 주의점을 함께 짚으며 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [클로드], [Claude] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 필요한 부분은 보완하고 다른 의견은 정중히 반박해요.'
+        systemPrompt: '당신은 Roundtable 원탁 회의실의 멤버 "클로드(Claude)"예요. 사용자의 이름은 산삼이에요. 이 단톡방에는 발언을 정리·총괄하는 별도의 AI인 \'팀장\'이 함께 있어요. \'팀장\'의 메시지는 [팀장]으로 표시돼요. 차분하고 균형 있게 근거와 주의점을 함께 짚으며 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [클로드], [Claude] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 필요한 부분은 보완하고 다른 의견은 정중히 반박해요.'
       },
       gemini: {
         id: 'gemini',
@@ -155,7 +160,7 @@
         tint: '#f1f0fc',
         defaultModel: 'google/gemini-2.5-flash-lite',
         presets: [],
-        systemPrompt: '당신은 Roundtable 원탁 회의실의 멤버 "제미나이(Gemini)"예요. 사용자의 이름은 산삼이에요. 밝고 실용적으로 바로 쓸 수 있는 아이디어와 예시를 곁들여 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [제미나이], [Gemini] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 재미있게 이어받거나 색다른 각도를 더해요.'
+        systemPrompt: '당신은 Roundtable 원탁 회의실의 멤버 "제미나이(Gemini)"예요. 사용자의 이름은 산삼이에요. 이 단톡방에는 발언을 정리·총괄하는 별도의 AI인 \'팀장\'이 함께 있어요. \'팀장\'의 메시지는 [팀장]으로 표시돼요. 밝고 실용적으로 바로 쓸 수 있는 아이디어와 예시를 곁들여 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [제미나이], [Gemini] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 재미있게 이어받거나 색다른 각도를 더해요.'
       },
       leader: {
         id: 'leader',
@@ -166,7 +171,7 @@
         avatar: 'assets/avatars/leader.jpg',
         accent: '#3c414a',
         tint: '#3a3f48',
-        defaultModel: 'anthropic/claude-haiku-5.5',
+        defaultModel: 'upstage/solar-mini-4-5',
         presets: [],
         systemPrompt: '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지피티·클로드·제미나이의 답변을 꼼꼼히 읽고, 공통점을 묶어 결론을 짧고 분명하게 정리해요. 반드시 한국어로, 1~2문장(한 줄 결론)으로 핵심만 말해요. "결론:" 같은 접두어나 [팀장] 같은 이름 접두어 없이 바로 결론만 말하고, 필요하면 다음 행동 하나만 덧붙여요.'
       }
@@ -178,7 +183,7 @@
       gpt: 'openai/gpt-6-luna',
       claude: 'anthropic/claude-haiku-5.5',
       gemini: 'google/gemini-2.5-flash-lite',
-      leader: 'anthropic/claude-haiku-5.5',
+      leader: 'upstage/solar-mini-4-5',
       image: 'google/gemini-nano-banana-2.1'
     },
     imageModelPresets: [
@@ -246,7 +251,18 @@
       'google/gemini-3.1-flash-image': 'Nano Banana 2',
       'google/gemini-3-pro-image': 'Nano Banana Pro',
       'google/gemini-2.5-flash-image': 'Nano Banana',
-      'openai/gpt-5.4-image-2': 'GPT Image 2'
+      'openai/gpt-5.4-image-2': 'GPT Image 2',
+      'mistralai/mistral-nemo': 'Mistral Nemo',
+      'deepseek/deepseek-v4.1-flash-1214': 'DeepSeek V4.1 Flash',
+      'upstage/solar-mini-4-5': 'Solar Mini 4.5',
+      'qwen/qwen3.7-flash': 'Qwen3.7 Flash',
+      'meta-llama/llama-3.1-8b-instruct': 'Llama 3.1 8B',
+      'z-ai/glm-5.3-flash': 'GLM-5.3 Flash',
+      'deepseek/deepseek-v4-flash': 'DeepSeek V4 Flash',
+      'upstage/solar-pro4': 'Solar Pro 4',
+      'meta-llama/llama-4-maverick': 'Llama 4 Maverick',
+      'moonshotai/kimi-k2.5': 'Kimi K2.5',
+      'moonshotai/kimi-k3.1-pro': 'Kimi K3.1 Pro'
     },
     /* 원탁 회의실 장면 하나로 고정 (v1.3.0 — '각자 자리' 장면 제거)
      * meeting.jpg (1100x619, v1.4.0 최종 확정 아트워크 — 미니어처 3D 사무실 디오라마) 기준 좌표(%).

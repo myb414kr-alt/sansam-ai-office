@@ -1,7 +1,7 @@
 # 📱 Roundtable — APK 만들기 & 설치 가이드
 
 지피티(GPT) · 클로드(Claude) · 제미나이(Gemini)가 원탁 회의실에서 답하고, 서로 토론하고,
-팀장이 한 줄로 정리해 주는 **3대 AI 원탁 회의실** 웹앱이에요. (v1.4.0) 이 폴더 하나로
+팀장이 한 줄로 정리해 주는 **3대 AI 원탁 회의실** 웹앱이에요. (v1.4.1) 이 폴더 하나로
 ① 크롬 PWA 설치, ② PWABuilder로 APK 뽑기, ③ GitHub Actions로 APK 자동 빌드
 세 가지 방법을 모두 쓸 수 있어요.
 
@@ -9,6 +9,8 @@
 > 본인의 OpenRouter API 키를 넣으면 돼요. 키는 그 기기의 브라우저 `localStorage`에만
 > 저장되고, OpenRouter(`openrouter.ai`)로만 전송돼요.
 
+> ℹ️ **v1.4.1 업데이트 안내** — 지피티·클로드·제미나이가 팀장의 한 줄 총괄도 대화 맥락으로 읽도록 고쳤어요(팀장 발언은 `[팀장]`으로 표시). 팀장 모델 드롭다운은 OpenAI·Anthropic·Google 모델을 빼고 독립 모델 11종(저렴 → 고성능, 기본 `upstage/solar-mini-4-5`)으로 바꿨어요. `전체` 버튼을 누르면 3명 AI와 팀장까지 함께 켜지고, 모두 켜진 상태에서 다시 누르면 함께 꺼져요.
+>
 > ℹ️ **v1.4.0 업데이트 안내** — ⚙️ 설정 → 🗣️ **말투**에서 10종 말투 프리셋(친근한 존댓말 기본, 편한 반말, 시크·직설, 귀엽고 발랄, 논리·진지, 사극 말투, 전라도 사투리, 중2병·애니 대사, 할머니·할아버지, 뉴스 앵커)을 고를 수 있어요. 전체 말투와 함께 AI별(지피티·클로드·제미나이·팀장) 말투를 따로 고를 수도 있어요. 원탁 그림을 터치해서 AI를 고르는 기능은 없앴고, AI 선택은 아래 칩 버튼으로만 해요. 말하는 중 모션(발광 파동 링 · 말풍선 바운스)은 그대로예요. 회의실 배경과 AI 아바타 3종은 최종 확정된 미니어처 3D 사무실 디오라마 아트워크로 새로 바뀌었어요.
 >
 > ℹ️ **v1.3.2 업데이트 안내** — 앱 이름이 **Roundtable**로 바뀌었어요. 패키지 ID(`com.sansam.aioffice`)는 그대로라서
@@ -36,7 +38,7 @@
 | 지피티 (GPT) | `openai/gpt-6-luna` | GPT-6 Luna |
 | 클로드 (Claude) | `anthropic/claude-haiku-5.5` | Haiku 5.5 |
 | 제미나이 (Gemini) | `google/gemini-2.5-flash-lite` | Gemini 2.5 Flash Lite |
-| 팀장 (총괄 1회) | `anthropic/claude-haiku-5.5` | Haiku 5.5 |
+| 팀장 (총괄 1회) | `upstage/solar-mini-4-5` | Solar Mini 4.5 |
 | 이미지 생성 | `google/gemini-nano-banana-2.1` | Nano Banana 2.1 |
 
 모델 ID는 OpenRouter 모델 목록의 `회사/모델명` 형식 그대로예요. 설정의 모델 선택 드롭다운은
@@ -57,7 +59,10 @@
 | 지피티 (GPT) | `openai/gpt-6-luna` |
 | 클로드 (Claude) | `anthropic/claude-haiku-5.5` |
 | 제미나이 (Gemini) | `google/gemini-3.1-flash-lite` · `google/gemini-2.5-flash-lite` |
-| 팀장 (총괄 1회) | `anthropic/claude-haiku-5.5` |
+| 팀장 (총괄 1회) | `upstage/solar-mini-4-5` |
+
+> 팀장 모델 드롭다운에는 OpenAI·Anthropic·Google(Big 3)을 뺀 독립 모델 11종이
+> 저렴 → 고성능 순으로 들어 있어요. (한국어 특화 `upstage/solar-mini-4-5`가 기본값)
 
 > 모델이 응답을 길게 이어가다 잘리지 않도록 토큰 한도를 넉넉하게(일반 2400 · 팀장 1200) 잡아 두었어요.
 
@@ -162,7 +167,7 @@ Android Studio로 열려면: `npx cap open android`
 - **사진 첨부 / 링크 미리보기** — + 버튼으로 사진 첨부(800px JPEG로 자동 압축), 링크를 붙여넣으면
   도메인 미리보기 카드가 함께 붙어요.
 - **설정 ⚙️** — API 키, 응답 방식(순차·릴레이 기본 / 동시), 토론 방식(자유 토론 기본 / 찬반 역할 배정), 모델 선택 드롭다운 4종(지피티·클로드·제미나이·팀장 — 저렴한 순 → 고성능 순, 직접 입력 지원), 이미지 모델, 키 유효성 확인.
-  기본 모델은 가성비 조합(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-2.5-flash-lite`)이에요.
+  기본 모델은 가성비 조합(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-2.5-flash-lite`)이고, 팀장 기본 모델은 `upstage/solar-mini-4-5`예요.
 
 ---
 

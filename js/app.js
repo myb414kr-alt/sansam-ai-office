@@ -535,13 +535,14 @@
       b.title = ch.name + ' · ' + state.settings.models[id];
     });
 
-    var allOn = CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; });
+    /* v1.4.1: '전체' 하이라이트는 3명 AI + 팀장 토글까지 4개가 모두 ON일 때만 켜져요. */
+    var allOn = allCharactersOn();
     var chipAll = $('chipAll');
     chipAll.classList.toggle('selected', allOn);
     chipAll.setAttribute('aria-pressed', allOn ? 'true' : 'false');
     chipAll.title = allOn
-      ? '지피티·클로드·제미나이 모두 선택됨 — 다시 누르면 전체 해제'
-      : '지피티·클로드·제미나이 모두 부르기';
+      ? '지피티·클로드·제미나이·팀장 모두 선택됨 — 다시 누르면 전체 해제'
+      : '지피티·클로드·제미나이·팀장 모두 부르기';
 
     var leader = $('chipLeader');
     leader.classList.toggle('selected', !!state.ui.leader);
@@ -579,16 +580,23 @@
     if (!anyOn) { toast('선택된 AI가 없어요. 필요하면 칩을 다시 눌러 켜 주세요.'); }
   }
 
+  /* v1.4.1: '전체'는 3명 AI + 팀장 토글(state.ui.leader)까지 4개를 함께 판단·토글해요.
+   * 하나라도 꺼져 있으면 4개 모두 ON, 4개 모두 ON이면 4개 모두 OFF. */
+  function allCharactersOn() {
+    return CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; }) && !!state.ui.leader;
+  }
+
   function toggleAllCharacters() {
-    var allOn = CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; });
+    var allOn = allCharactersOn();
     var next = !allOn;
     CONFIG.aiOrder.forEach(function (id) { state.ui.selected[id] = next; });
+    state.ui.leader = next;
     saveUi();
     updateChips();
     dismissTip();
     toast(next
-      ? '✦ 전체 선택 — 지피티·클로드·제미나이를 모두 불러요.'
-      : '전체 선택을 해제했어요. 부를 AI를 골라 주세요.');
+      ? '✦ 전체 선택 — 지피티·클로드·제미나이·팀장을 모두 불러요.'
+      : '전체 선택을 해제했어요(지피티·클로드·제미나이·팀장). 부를 AI를 골라 주세요.');
   }
 
   function updateChipArrows() {
@@ -1324,8 +1332,10 @@
   function buildContextMessages(charId) {
     var ch = CONFIG.characters[charId];
     var arr = [{ role: 'system', content: buildSystemPrompt(charId) }];
+    /* v1.4.1: 팀장 총괄(kind: 'summary')도 최근 16개 대화 맥락에 포함해
+     * 3명 AI가 팀장의 정리를 보고 누가 한 말인지 헷갈리지 않게 이어 말해요. */
     var hist = state.messages.filter(function (m) {
-      return m.role !== 'system' && m.kind !== 'system' && m.kind !== 'error' && m.kind !== 'summary' && !m.streaming;
+      return m.role !== 'system' && m.kind !== 'system' && m.kind !== 'error' && !m.streaming;
     });
     var recent = hist.slice(-16);
     var modelId = state.settings.models[charId] || '';
@@ -1347,6 +1357,9 @@
         var utext = '[' + CONFIG.user.name + '] ' + (m.text || '') + imgNote;
         if (withImg) { pushApiMessage(arr, 'user', toParts(utext, m.image)); }
         else { pushApiMessage(arr, 'user', utext); }
+      } else if (m.kind === 'summary' || m.speaker === 'leader') {
+        /* 팀장 발언은 항상 user 역할 + [팀장] 라벨로 넣어요. */
+        pushApiMessage(arr, 'user', '[팀장] ' + (m.text || ''));
       } else {
         var otherName = (CONFIG.characters[m.speaker] && CONFIG.characters[m.speaker].name) || 'AI';
         if (m.role === 'assistant' && m.speaker === charId) {
@@ -2495,6 +2508,7 @@
     window.__AI_OFFICE_TEST__.setThinking = setThinking;
     window.__AI_OFFICE_TEST__.runChatPipeline = runChatPipeline;
     window.__AI_OFFICE_TEST__.buildSystemPrompt = buildSystemPrompt;
+    window.__AI_OFFICE_TEST__.buildContextMessages = buildContextMessages;
     window.__AI_OFFICE_TEST__.tonePresetByKey = tonePresetByKey;
     window.__AI_OFFICE_TEST__.getGlobalTone = getGlobalTone;
     window.__AI_OFFICE_TEST__.getCharTone = getCharTone;
