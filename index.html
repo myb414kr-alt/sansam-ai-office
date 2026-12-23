@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#ffffff">
+  <meta name="description" content="산삼의 AI 오피스 — 지피티·클로드·제미나이가 한 방에서 답하고 서로 토론하는 3대 AI 단톡방">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="AI 오피스">
+  <title>산삼의 AI 오피스 — 3대 AI 단톡방</title>
+
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/icons/favicon-64.png">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">🏢</span>
+        <div class="brand-text">
+          <h1>산삼의 AI 오피스</h1>
+          <p>3대 AI 단톡방</p>
+        </div>
+      </div>
+
+      <div class="scene-switch" role="tablist" aria-label="방 분위기 전환">
+        <button type="button" class="scene-btn active" data-scene="office" role="tab" aria-selected="true">🖥️ 각자 자리</button>
+        <button type="button" class="scene-btn" data-scene="meeting" role="tab" aria-selected="false">⭕ 회의실</button>
+      </div>
+
+      <div class="top-actions">
+        <button type="button" id="btnZoomRoom" class="icon-btn" title="방 이미지 크게 보기" aria-label="방 이미지 크게 보기">🔍</button>
+        <button type="button" id="btnClear" class="icon-btn" title="대화 초기화" aria-label="대화 초기화">🗑️</button>
+        <button type="button" id="btnSettings" class="icon-btn" title="설정" aria-label="설정">⚙️<span class="key-dot" id="keyDot" hidden></span></button>
+      </div>
+    </header>
+
+    <main class="main">
+      <section class="room" id="room" aria-label="AI 오피스 3D 방">
+        <img id="roomImg" class="room-img" src="assets/scenes/office.jpg" alt="AI 오피스 사무실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 각자 자리에 앉아 있어요." draggable="false">
+        <div class="room-overlay" id="roomOverlay">
+          <div class="room-tip" id="roomTip">💡 캐릭터를 터치해 선택해요</div>
+        </div>
+        <button type="button" id="btnRoomZoom" class="room-zoom-btn" title="방 이미지 크게 보기">🔍 크게 보기</button>
+      </section>
+
+      <div class="drawer-bar" id="drawerBar">
+        <div class="drawer-grip" aria-hidden="true"></div>
+        <button type="button" id="btnToggleDrawer" class="drawer-toggle" aria-expanded="false">▲ 위로 올려 채팅창 크게 보기</button>
+      </div>
+
+      <section class="chat" id="chat" aria-label="단톡방 채팅">
+        <div class="chat-list" id="chatList" aria-live="polite"></div>
+
+        <div class="composer-zone" id="composerZone">
+          <div class="attach-row" id="attachRow" hidden>
+            <div class="attach-thumb-wrap">
+              <img id="attachThumb" alt="첨부 이미지 미리보기">
+              <button type="button" id="btnRemoveAttach" title="첨부 취소" aria-label="첨부 이미지 취소">✕</button>
+            </div>
+            <span class="attach-note" id="attachNote">사진이 첨부됐어요 · 800px JPEG로 압축해서 보내요</span>
+          </div>
+
+          <div class="link-hint" id="linkHint" hidden>🔗 링크가 감지됐어요 — 보내면 미리보기 카드가 함께 붙어요</div>
+
+          <div class="chips-row" id="chipsRow">
+            <button type="button" class="chip-arrow" id="chipPrev" aria-label="칩 줄 왼쪽으로 이동">‹</button>
+            <div class="chips-scroll" id="chipsScroll" role="toolbar" aria-label="AI 선택과 기능">
+              <button type="button" id="chipAll" class="chip chip-all selected" aria-pressed="true" title="지피티·클로드·제미나이 모두 부르기">✦ 전체</button>
+              <!-- AI chips (chip-gpt, chip-claude, chip-gemini) are inserted here by js/app.js -->
+              <button type="button" id="chipLeader" class="chip chip-leader" aria-pressed="false">🎩 팀장</button>
+              <button type="button" id="chipDebate" class="chip chip-debate" title="고른 AI들이 서로 반박하는 토론을 시작해요">⚔️ 토론</button>
+              <button type="button" id="chipImage" class="chip chip-image" aria-pressed="false" title="이미지 생성 모드">🎨 이미지</button>
+            </div>
+            <button type="button" class="chip-arrow" id="chipNext" aria-label="칩 줄 오른쪽으로 이동">›</button>
+          </div>
+
+          <form class="composer" id="composer" autocomplete="off" novalidate>
+            <input type="file" id="fileInput" accept="image/*" hidden>
+            <button type="button" class="composer-btn attach-btn" id="btnAttach" title="사진 첨부" aria-label="사진 첨부">+</button>
+            <textarea id="input" class="composer-input" rows="1" maxlength="4000" placeholder="메시지나 링크를 입력하세요…" enterkeyhint="send"></textarea>
+            <button type="submit" class="composer-btn send-btn" id="btnSend" title="보내기" aria-label="보내기">➤</button>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- 설정 모달 -->
+  <div class="modal-backdrop" id="settingsModal" hidden>
+    <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-head">
+        <h2 id="settingsTitle">⚙️ 설정</h2>
+        <button type="button" class="icon-btn modal-close" data-close="settingsModal" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <section class="settings-section">
+          <h3>🔑 OpenRouter API 키</h3>
+          <div class="key-field">
+            <input type="password" id="settingsApiKey" placeholder="sk-or-v1-..." autocomplete="off" spellcheck="false">
+            <button type="button" id="btnToggleKey" class="ghost-btn" aria-label="키 보기/숨기기">👁️</button>
+          </div>
+          <p class="key-status" id="keyStatus" hidden></p>
+          <div class="key-actions">
+            <button type="button" id="btnTestKey" class="ghost-btn">키 확인</button>
+            <a class="ghost-btn link-btn" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">키 만들기 ↗</a>
+            <a class="ghost-btn link-btn" href="https://openrouter.ai/credits" target="_blank" rel="noopener noreferrer">크레딧 충전 ↗</a>
+          </div>
+          <ol class="help-steps">
+            <li><b>openrouter.ai</b>에 접속해서 로그인해요.</li>
+            <li>오른쪽 위 프로필 → <b>Keys</b> → <b>Create Key</b>로 새 키를 만든 뒤 복사해요.</li>
+            <li><b>Credits</b>에서 크레딧을 충전해요. 1회 <b>$5</b>부터이고 카드 수수료(약 $0.80)가 붙어 실제 결제는 $5.80 정도예요.</li>
+            <li>위 칸에 붙여넣고 <b>저장</b>을 눌러요. 키는 이 기기 브라우저(localStorage)에만 저장되고 다른 곳으로 보내지 않아요.</li>
+          </ol>
+        </section>
+
+        <section class="settings-section">
+          <h3>🤖 모델 선택</h3>
+          <p class="settings-note">OpenRouter 모델 목록에 적힌 <code>회사/모델명</code> 형식 그대로 입력해요. 기본값은 가이드에서 쓰는 최신 조합이에요.</p>
+
+          <div class="free-mode-box">
+            <div class="free-mode-head">
+              <div class="free-mode-text">
+                <b>🆓 결제 없이 무료로 먼저 테스트하기</b>
+                <p>OpenRouter는 <b>잔액 $0인 키</b>로도 <code>:free</code> 모델을 테스트할 수 있어요. (무료 티어 요청 한도가 있어요)</p>
+              </div>
+              <button type="button" id="btnApplyFreeModels" class="ghost-btn free-btn">무료 모델 적용</button>
+            </div>
+            <p class="free-mode-note">
+              지피티 → <code>nvidia/nemotron-3-ultra-550b-a55b:free</code> · 클로드 → <code>google/gemma-4-31b-it:free</code> ·
+              제미나이 → <code>z-ai/glm-5.3:free</code> · 팀장 → <code>openrouter/free</code><br>
+              이미지 생성은 무료 모델이 없어 유료 크레딧이 필요할 수 있어요. 사진 입력은 Gemma 4 · Free Router에서 잘 돼요.
+            </p>
+          </div>
+
+          <label class="field"><span>지피티 (GPT) 모델</span><input type="text" id="settingsModelGpt" list="presetGpt" spellcheck="false" autocapitalize="off"></label>
+          <label class="field"><span>클로드 모델</span><input type="text" id="settingsModelClaude" list="presetClaude" spellcheck="false" autocapitalize="off"></label>
+          <label class="field"><span>제미나이 모델</span><input type="text" id="settingsModelGemini" list="presetGemini" spellcheck="false" autocapitalize="off"></label>
+          <label class="field"><span>팀장 모델 (총괄 1회)</span><input type="text" id="settingsModelLeader" list="presetLeader" spellcheck="false" autocapitalize="off"></label>
+          <label class="field"><span>이미지 생성 모델</span><input type="text" id="settingsModelImage" list="presetImage" spellcheck="false" autocapitalize="off"></label>
+          <div class="settings-actions-row">
+            <button type="button" id="btnResetModels" class="ghost-btn">모델 기본값으로</button>
+          </div>
+        </section>
+
+        <p class="credit-note">가이드 출처: @ssaengcho · 3대 AI 단톡방</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="ghost-btn" data-close="settingsModal">취소</button>
+        <button type="button" class="primary-btn" id="btnSaveSettings">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <datalist id="presetGpt"></datalist>
+  <datalist id="presetClaude"></datalist>
+  <datalist id="presetGemini"></datalist>
+  <datalist id="presetLeader"></datalist>
+  <datalist id="presetImage"></datalist>
+
+  <!-- 초기화 확인 모달 -->
+  <div class="modal-backdrop" id="confirmModal" hidden>
+    <div class="modal confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+      <div class="modal-head">
+        <h2 id="confirmTitle">🗑️ 대화 초기화</h2>
+        <button type="button" class="icon-btn modal-close" data-close="confirmModal" aria-label="닫기">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="confirm-msg">이 기기에 저장된 최근 60건의 대화를 모두 지울까요?<br>지운 대화는 되돌릴 수 없어요.</p>
+      </div>
+      <div class="modal-foot">
+        <button type="button" class="ghost-btn" data-close="confirmModal">취소</button>
+        <button type="button" class="primary-btn danger-btn" id="btnConfirmClear">지우기</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 이미지 크게 보기 -->
+  <div class="lightbox" id="lightbox" hidden>
+    <button type="button" class="lightbox-close" id="btnLightboxClose" aria-label="닫기">✕</button>
+    <figure class="lightbox-inner">
+      <img id="lightboxImg" alt="이미지 크게 보기">
+      <figcaption id="lightboxCaption"></figcaption>
+      <div class="lightbox-actions">
+        <a id="lightboxSave" class="lightbox-save" href="#" download="ai-office-image.jpg">💾 저장</a>
+      </div>
+    </figure>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <noscript>
+    <div class="noscript">이 앱을 사용하려면 브라우저에서 JavaScript를 켜 주세요.</div>
+  </noscript>
+
+  <script src="js/config.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

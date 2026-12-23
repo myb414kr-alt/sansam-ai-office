@@ -1,0 +1,8 @@
+{
+  "appId": "com.sansam.aioffice",
+  "appName": "산삼의 AI 오피스",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
