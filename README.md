@@ -12,7 +12,7 @@
 - 🎨 **이미지 생성** (`google/gemini-nano-banana-2.1`) · 📎 사진 첨부(800px JPEG 압축) · 🔗 링크 미리보기
 - 💾 최근 **60건** 대화 자동 저장 · 🗑️ 초기화 · 드래그/버튼으로 채팅창 크기 조절
 - 🔑 **API 키는 앱에 없음** — ⚙️ 설정에서 직접 넣고 `localStorage`에만 저장
-- 💸 설정 모델 목록 맨 위에 **가성비 유료 모델 프리셋** (`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-3.1-flash-lite`, `google/gemini-2.5-flash-lite`)
+- 💸 설정 모델 선택 드롭다운은 **저렴한 순 → 고성능 순** 정렬 (티어·가격·모델명 표시, 직접 입력 지원). 기본 모델은 가성비 조합(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-3.1-flash-lite`)이에요.
 
 ## 빠르게 열어 보기
 

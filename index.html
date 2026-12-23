@@ -137,12 +137,24 @@
 
         <section class="settings-section">
           <h3>🤖 모델 선택</h3>
-          <p class="settings-note">OpenRouter 모델 목록에 적힌 <code>회사/모델명</code> 형식 그대로 입력해요. 목록 맨 위에 가성비 유료 모델 프리셋(예: <code>openai/gpt-6-luna</code>, <code>anthropic/claude-haiku-5.5</code>, <code>google/gemini-3.1-flash-lite</code>, <code>google/gemini-2.5-flash-lite</code>)이 있어요.</p>
+          <p class="settings-note">목록은 <b>저렴한(낮은 체급) → 고성능(높은 체급)</b> 순서이고, <code>$입력/$출력</code> 가격은 1M 토큰 기준이에요. 목록에 없는 모델은 맨 아래 <b>✏️ 직접 입력…</b>을 골라 <code>회사/모델명</code> 형식으로 넣어요.</p>
 
-          <label class="field"><span>지피티 (GPT) 모델</span><input type="text" id="settingsModelGpt" list="presetGpt" spellcheck="false" autocapitalize="off"></label>
-          <label class="field"><span>클로드 모델</span><input type="text" id="settingsModelClaude" list="presetClaude" spellcheck="false" autocapitalize="off"></label>
-          <label class="field"><span>제미나이 모델</span><input type="text" id="settingsModelGemini" list="presetGemini" spellcheck="false" autocapitalize="off"></label>
-          <label class="field"><span>팀장 모델 (총괄 1회)</span><input type="text" id="settingsModelLeader" list="presetLeader" spellcheck="false" autocapitalize="off"></label>
+          <label class="field"><span>지피티 (GPT) 모델</span>
+            <select id="settingsModelSelectGpt" class="field-select model-select" aria-label="지피티 (GPT) 모델 선택"></select>
+            <input type="text" id="settingsModelGpt" class="model-custom-input" spellcheck="false" autocapitalize="off" placeholder="직접 입력: 회사/모델명" hidden>
+          </label>
+          <label class="field"><span>클로드 (Claude) 모델</span>
+            <select id="settingsModelSelectClaude" class="field-select model-select" aria-label="클로드 (Claude) 모델 선택"></select>
+            <input type="text" id="settingsModelClaude" class="model-custom-input" spellcheck="false" autocapitalize="off" placeholder="직접 입력: 회사/모델명" hidden>
+          </label>
+          <label class="field"><span>제미나이 (Gemini) 모델</span>
+            <select id="settingsModelSelectGemini" class="field-select model-select" aria-label="제미나이 (Gemini) 모델 선택"></select>
+            <input type="text" id="settingsModelGemini" class="model-custom-input" spellcheck="false" autocapitalize="off" placeholder="직접 입력: 회사/모델명" hidden>
+          </label>
+          <label class="field"><span>팀장 모델 (총괄 1회)</span>
+            <select id="settingsModelSelectLeader" class="field-select model-select" aria-label="팀장 모델 선택"></select>
+            <input type="text" id="settingsModelLeader" class="model-custom-input" spellcheck="false" autocapitalize="off" placeholder="직접 입력: 회사/모델명" hidden>
+          </label>
           <label class="field"><span>이미지 생성 모델</span><input type="text" id="settingsModelImage" list="presetImage" spellcheck="false" autocapitalize="off"></label>
           <div class="settings-actions-row">
             <button type="button" id="btnResetModels" class="ghost-btn">모델 기본값으로</button>
@@ -158,10 +170,6 @@
     </div>
   </div>
 
-  <datalist id="presetGpt"></datalist>
-  <datalist id="presetClaude"></datalist>
-  <datalist id="presetGemini"></datalist>
-  <datalist id="presetLeader"></datalist>
   <datalist id="presetImage"></datalist>
 
   <!-- 초기화 확인 모달 -->

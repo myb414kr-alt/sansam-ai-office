@@ -1047,6 +1047,9 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   background: #fff;
 }
 .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(63, 95, 143, .12); }
+.field select.model-select { width: 100%; font-size: 12px; font-weight: 500; line-height: 1.5; }
+.field input.model-custom-input { margin-top: 2px; }
+.field input[hidden] { display: none; }
 .settings-actions-row { display: flex; justify-content: flex-end; }
 .credit-note { margin: 0; text-align: center; font-size: 11px; color: var(--muted); }
 

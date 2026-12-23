@@ -20,27 +20,31 @@
 4. 앱 오른쪽 위 **⚙️ 설정** → API 키 칸에 붙여넣고 **저장**을 눌러요.
    (설정의 **키 확인** 버튼으로 키가 유효한지 바로 확인할 수 있어요.)
 
-### 기본 모델 (설정에서 언제든 바꿀 수 있어요)
+### 기본 모델 — 가성비 유료 조합 (설정에서 언제든 바꿀 수 있어요)
+
+설치 직후 기본으로 선택되어 있는 모델이에요. 설정의 모델 선택 드롭다운에서 목록을 고르거나
+맨 아래 **✏️ 직접 입력…**으로 바꿀 수 있어요. (기존에 저장해 둔 모델은 그대로 유지돼요.)
 
 | 역할 | 기본 모델 ID | 표시 이름 |
 | --- | --- | --- |
-| 지피티 (GPT) | `openai/gpt-6.2-astra` | Astra |
-| 클로드 (Claude) | `anthropic/claude-opus-5.5` | Opus 5.5 |
-| 제미나이 (Gemini) | `google/gemini-4-hydrogen` | Hydrogen |
-| 팀장 (총괄 1회) | `anthropic/claude-sonnet-5.5` | Sonnet 5.5 |
+| 지피티 (GPT) | `openai/gpt-6-luna` | GPT-6 Luna |
+| 클로드 (Claude) | `anthropic/claude-haiku-5.5` | Haiku 5.5 |
+| 제미나이 (Gemini) | `google/gemini-3.1-flash-lite` | Gemini 3.1 Flash Lite |
+| 팀장 (총괄 1회) | `anthropic/claude-haiku-5.5` | Haiku 5.5 |
 | 이미지 생성 | `google/gemini-nano-banana-2.1` | Nano Banana 2.1 |
 
-모델 ID는 OpenRouter 모델 목록의 `회사/모델명` 형식 그대로예요. 설정에서 직접 입력하거나
-목록에서 고를 수 있어요. (예: `openai/gpt-6.3-astra`, `anthropic/claude-sonnet-5.6`,
-`google/gemini-4-neon`, `google/gemini-nano-banana-3`)
+모델 ID는 OpenRouter 모델 목록의 `회사/모델명` 형식 그대로예요. 설정의 모델 선택 드롭다운은
+**저렴한(낮은 체급) → 고성능(높은 체급)** 순서로 정렬되어 있고, 각 항목에 티어·1M 토큰 기준
+입/출력 가격·모델명이 함께 보여요.
 
 > 이미지 생성은 채팅 모델과 따로 **이미지 전용 모델**로 호출해요. 결과는 800px JPEG로
 > 압축해서 채팅에 저장돼요.
 
 ### 💸 가성비 유료 모델 프리셋
 
-설정의 모델 입력칸 목록 맨 위에 가성비 좋은 유료 모델이 미리 들어 있어요.
-직접 입력하거나 목록에서 고르면 돼요. (기존에 저장해 둔 API 키·모델 설정은 그대로 유지돼요.)
+설정의 모델 선택 드롭다운 맨 위(저렴한 순서)에 가성비 좋은 유료 모델이 미리 들어 있어요.
+목록에서 고르거나, 목록에 없는 모델은 **직접 입력…**으로 넣으면 돼요.
+(기존에 저장해 둔 API 키·모델 설정은 그대로 유지돼요.)
 
 | 역할 | 가성비 프리셋 모델 ID |
 | --- | --- |
@@ -151,8 +155,8 @@ Android Studio로 열려면: `npx cap open android`
 - **저장** — 최근 **60건**의 대화가 이 기기에 저장돼요. 🗑️ 초기화 버튼으로 지울 수 있어요.
 - **사진 첨부 / 링크 미리보기** — + 버튼으로 사진 첨부(800px JPEG로 자동 압축), 링크를 붙여넣으면
   도메인 미리보기 카드가 함께 붙어요. 이미지를 누르면 크게 볼 수 있어요.
-- **설정 ⚙️** — API 키, 응답 방식(순차·릴레이 기본 / 동시), 모델 5종(지피티·클로드·제미나이·팀장·이미지) 변경, 키 유효성 확인.
-  가성비 모델 프리셋(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-3.1-flash-lite`, `google/gemini-2.5-flash-lite`)이 목록 맨 위에 있어요.
+- **설정 ⚙️** — API 키, 응답 방식(순차·릴레이 기본 / 동시), 모델 선택 드롭다운 4종(지피티·클로드·제미나이·팀장 — 저렴한 순 → 고성능 순, 직접 입력 지원), 이미지 모델, 키 유효성 확인.
+  기본 모델은 가성비 조합(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-3.1-flash-lite`)이에요.
 
 ---
 

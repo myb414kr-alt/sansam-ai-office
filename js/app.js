@@ -1984,21 +1984,96 @@
   }
 
   function fillDatalists() {
-    fillDatalist('presetGpt', CONFIG.characters.gpt.presets);
-    fillDatalist('presetClaude', CONFIG.characters.claude.presets);
-    fillDatalist('presetGemini', CONFIG.characters.gemini.presets);
-    fillDatalist('presetLeader', CONFIG.characters.leader.presets);
     fillDatalist('presetImage', CONFIG.imageModelPresets);
+  }
+
+  /* ───────── 모델 선택 드롭다운 (지피티·클로드·제미나이·팀장) ─────────
+   * 목록은 config.js의 modelOptions(낮은 체급 → 높은 체급) 순서 그대로 보여줘요.
+   * 맨 아래 '직접 입력…'을 고르면 기존 텍스트 input이 나타나고,
+   * 기존 localStorage에 저장된 모델 ID가 목록에 없어도 자동으로 유지·표시돼요. */
+  var MODEL_FIELDS = [
+    { key: 'gpt', selectId: 'settingsModelSelectGpt', inputId: 'settingsModelGpt' },
+    { key: 'claude', selectId: 'settingsModelSelectClaude', inputId: 'settingsModelClaude' },
+    { key: 'gemini', selectId: 'settingsModelSelectGemini', inputId: 'settingsModelGemini' },
+    { key: 'leader', selectId: 'settingsModelSelectLeader', inputId: 'settingsModelLeader' }
+  ];
+  var CUSTOM_MODEL_VALUE = '__custom__';
+
+  function modelFieldByKey(key) {
+    for (var i = 0; i < MODEL_FIELDS.length; i++) {
+      if (MODEL_FIELDS[i].key === key) { return MODEL_FIELDS[i]; }
+    }
+    return null;
+  }
+
+  function formatModelOption(opt) {
+    var parts = [];
+    if (opt.tier) { parts.push(opt.tier + (opt.note ? ' (' + opt.note + ')' : '')); }
+    if (opt.price) { parts.push(opt.price); }
+    var label = getModelLabel(opt.id);
+    var name = (label && label !== opt.id) ? label + ' · ' + opt.id : opt.id;
+    return (parts.length ? parts.join(' · ') + ' — ' : '') + name;
+  }
+
+  function buildModelSelect(key, currentModel) {
+    var f = modelFieldByKey(key);
+    if (!f) { return; }
+    var sel = $(f.selectId);
+    var inp = $(f.inputId);
+    var current = trimStr(currentModel) || CONFIG.defaultModels[key] || '';
+    if (sel) {
+      sel.innerHTML = '';
+      var opts = (CONFIG.modelOptions && CONFIG.modelOptions[key]) || [];
+      var found = false;
+      opts.forEach(function (o) {
+        var opt = document.createElement('option');
+        opt.value = o.id;
+        opt.textContent = formatModelOption(o);
+        if (o.id === current) { found = true; }
+        sel.appendChild(opt);
+      });
+      if (current && !found) {
+        var savedOpt = document.createElement('option');
+        savedOpt.value = current;
+        savedOpt.textContent = '현재 저장된 모델 — ' + getModelLabel(current) + ' · ' + current;
+        sel.appendChild(savedOpt);
+      }
+      var customOpt = document.createElement('option');
+      customOpt.value = CUSTOM_MODEL_VALUE;
+      customOpt.textContent = '✏️ 직접 입력… (목록에 없는 모델 ID)';
+      sel.appendChild(customOpt);
+      sel.value = current || (opts[0] ? opts[0].id : CUSTOM_MODEL_VALUE);
+    }
+    if (inp) {
+      inp.value = current;
+      inp.hidden = true;
+    }
+  }
+
+  function buildModelSelects() {
+    MODEL_FIELDS.forEach(function (f) {
+      buildModelSelect(f.key, state.settings.models[f.key]);
+    });
+  }
+
+  function readModelFieldValue(f) {
+    var sel = $(f.selectId);
+    var inp = $(f.inputId);
+    if (sel) {
+      var v = trimStr(sel.value);
+      if (v === CUSTOM_MODEL_VALUE) {
+        return trimStr(inp ? inp.value : '');
+      }
+      if (v) { return v; }
+    }
+    return inp ? trimStr(inp.value) : '';
   }
 
   function openSettings() {
     $('settingsApiKey').value = state.settings.apiKey || '';
     $('settingsApiKey').type = 'password';
     $('btnToggleKey').textContent = '👁️';
-    $('settingsModelGpt').value = state.settings.models.gpt || '';
-    $('settingsModelClaude').value = state.settings.models.claude || '';
-    $('settingsModelGemini').value = state.settings.models.gemini || '';
-    $('settingsModelLeader').value = state.settings.models.leader || '';
+    buildModelSelects();
     $('settingsModelImage').value = state.settings.models.image || '';
     $('settingsReplyMode').value = getReplyMode();
     $('keyStatus').hidden = true;
@@ -2024,13 +2099,12 @@
 
   function saveSettingsFromModal() {
     state.settings.apiKey = trimStr($('settingsApiKey').value);
-    state.settings.models = {
-      gpt: trimStr($('settingsModelGpt').value) || CONFIG.defaultModels.gpt,
-      claude: trimStr($('settingsModelClaude').value) || CONFIG.defaultModels.claude,
-      gemini: trimStr($('settingsModelGemini').value) || CONFIG.defaultModels.gemini,
-      leader: trimStr($('settingsModelLeader').value) || CONFIG.defaultModels.leader,
-      image: trimStr($('settingsModelImage').value) || CONFIG.defaultModels.image
-    };
+    var models = {};
+    MODEL_FIELDS.forEach(function (f) {
+      models[f.key] = readModelFieldValue(f) || CONFIG.defaultModels[f.key];
+    });
+    models.image = trimStr($('settingsModelImage').value) || CONFIG.defaultModels.image;
+    state.settings.models = models;
     var replyModeEl = $('settingsReplyMode');
     state.settings.replyMode = (replyModeEl && replyModeEl.value === 'parallel') ? 'parallel' : 'sequential';
     saveSettings();
@@ -2043,10 +2117,9 @@
   }
 
   function resetModelFields() {
-    $('settingsModelGpt').value = CONFIG.defaultModels.gpt;
-    $('settingsModelClaude').value = CONFIG.defaultModels.claude;
-    $('settingsModelGemini').value = CONFIG.defaultModels.gemini;
-    $('settingsModelLeader').value = CONFIG.defaultModels.leader;
+    MODEL_FIELDS.forEach(function (f) {
+      buildModelSelect(f.key, CONFIG.defaultModels[f.key]);
+    });
     $('settingsModelImage').value = CONFIG.defaultModels.image;
     toast('모델 기본값을 채웠어요. 저장을 눌러 적용해요.');
   }
@@ -2089,6 +2162,19 @@
     $('btnSaveSettings').addEventListener('click', saveSettingsFromModal);
     $('btnResetModels').addEventListener('click', resetModelFields);
     $('btnTestKey').addEventListener('click', testKey);
+    MODEL_FIELDS.forEach(function (f) {
+      var sel = $(f.selectId);
+      var inp = $(f.inputId);
+      if (!sel || !inp) { return; }
+      sel.addEventListener('change', function () {
+        var isCustom = sel.value === CUSTOM_MODEL_VALUE;
+        inp.hidden = !isCustom;
+        if (isCustom) {
+          if (!trimStr(inp.value)) { inp.value = state.settings.models[f.key] || ''; }
+          try { inp.focus(); } catch (e) { /* ignore */ }
+        }
+      });
+    });
     $('btnToggleKey').addEventListener('click', function () {
       var inp = $('settingsApiKey');
       if (inp.type === 'password') { inp.type = 'text'; this.textContent = '🙈'; }
