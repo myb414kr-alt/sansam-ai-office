@@ -376,6 +376,17 @@
       var pos = scene.anchors[id];
       if (!pos) { return; }
 
+      // 말하는 중 발광 파동 링 (Audio Halo) — 터치 영역 중심에 두고, 말할 때만 보여요
+      var halo = document.createElement('div');
+      halo.className = 'char-halo dyn';
+      halo.setAttribute('data-halo', id);
+      halo.setAttribute('aria-hidden', 'true');
+      halo.style.left = (pos.hit[0] + pos.hit[2] / 2) + '%';
+      halo.style.top = (pos.hit[1] + pos.hit[3] / 2) + '%';
+      halo.style.setProperty('--c', ch.accent);
+      halo.innerHTML = '<span class="halo-ring"></span><span class="halo-ring ring-2"></span>';
+      overlay.appendChild(halo);
+
       // 캐릭터 터치 영역
       var hit = document.createElement('button');
       hit.type = 'button';
@@ -399,7 +410,7 @@
       bub.innerHTML = '<span class="bubble-dots"><i></i><i></i><i></i></span>';
       overlay.appendChild(bub);
 
-      // 이름표 (사무실 장면만)
+      // 이름표 — 말하는 동안 통통 바운스 + 3줄 음파 바(Equalizer)가 켜져요
       if (scene.plates && pos.plate) {
         var plate = document.createElement('button');
         plate.type = 'button';
@@ -408,11 +419,27 @@
         plate.style.left = pos.plate[0] + '%';
         plate.style.top = pos.plate[1] + '%';
         plate.style.setProperty('--c', ch.accent);
-        plate.innerHTML = '<span class="plate-check">✓</span>' + escapeHtml(ch.roomName);
+        plate.innerHTML = '<span class="plate-check">✓</span>' +
+          '<span class="eq-bars" aria-hidden="true"><span></span><span></span><span></span></span>' +
+          escapeHtml(ch.roomName);
         overlay.appendChild(plate);
       }
     });
     updateRoomOverlayState();
+  }
+
+  /* 말하는 중 모션 상태 클래스('speaking')를 말풍선·이름표·발광 링에 한꺼번에 토글해요. */
+  function applySpeakingState(id, on) {
+    var speaking = !!on;
+    var bub = document.querySelector('.char-bubble[data-bubble="' + id + '"]');
+    if (bub) {
+      bub.classList.toggle('show', speaking);
+      bub.classList.toggle('speaking', speaking);
+    }
+    var plates = document.querySelectorAll('.name-plate[data-char="' + id + '"]');
+    Array.prototype.forEach.call(plates, function (p) { p.classList.toggle('speaking', speaking); });
+    var halos = document.querySelectorAll('.char-halo[data-halo="' + id + '"]');
+    Array.prototype.forEach.call(halos, function (h) { h.classList.toggle('speaking', speaking); });
   }
 
   function updateRoomOverlayState() {
@@ -428,16 +455,14 @@
       Array.prototype.forEach.call(hits, function (h) {
         h.setAttribute('aria-label', ch.name + (on ? ' 선택 해제' : ' 선택'));
       });
-      var bub = document.querySelector('.char-bubble[data-bubble="' + id + '"]');
-      if (bub) { bub.classList.toggle('show', !!state.thinking[id]); }
+      applySpeakingState(id, !!state.thinking[id]);
     });
   }
 
   function setThinking(id, on) {
     if (on) { state.thinking[id] = true; } else { delete state.thinking[id]; }
     if (id === 'leader') { return; }
-    var bub = document.querySelector('.char-bubble[data-bubble="' + id + '"]');
-    if (bub) { bub.classList.toggle('show', !!on); }
+    applySpeakingState(id, on);
   }
 
   /* ───────────────────────── chips ───────────────────────── */
@@ -2442,6 +2467,7 @@
     window.__AI_OFFICE_TEST__.shuffle = shuffle;
     window.__AI_OFFICE_TEST__.getReplyMode = getReplyMode;
     window.__AI_OFFICE_TEST__.getDebateStyle = getDebateStyle;
+    window.__AI_OFFICE_TEST__.setThinking = setThinking;
     window.__AI_OFFICE_TEST__.runChatPipeline = runChatPipeline;
   }
 
