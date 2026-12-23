@@ -761,24 +761,6 @@
       chatImg.loading = 'lazy';
       chatImg.draggable = false;
       bubble.appendChild(chatImg);
-
-      if (msg.role === 'assistant' && msg.kind === 'image') {
-        var acts = document.createElement('div');
-        acts.className = 'img-actions';
-        var zb = document.createElement('button');
-        zb.type = 'button';
-        zb.className = 'img-action-btn';
-        zb.textContent = '🔍 크게보기';
-        zb.setAttribute('data-zoom-msg', msg.id);
-        var dl = document.createElement('a');
-        dl.className = 'img-action-btn';
-        dl.textContent = '💾 저장';
-        dl.href = msg.image;
-        dl.setAttribute('download', 'roundtable-' + msg.id + '.jpg');
-        acts.appendChild(zb);
-        acts.appendChild(dl);
-        bubble.appendChild(acts);
-      }
     }
 
     var textWrap = document.createElement('div');
@@ -1121,7 +1103,7 @@
     if (detail.length > 180) { detail = detail.slice(0, 180) + '…'; }
     var suffix = detail ? ' (' + detail + ')' : '';
     if (status === 401) { return new AppError('auth', 'API 키가 올바르지 않거나 만료됐어요. ⚙️ 설정에서 OpenRouter 키를 다시 확인해 주세요.', 'settings'); }
-    if (status === 402) { return new AppError('credits', 'OpenRouter 크레딧이 부족해요. openrouter.ai → Credits에서 충전한 뒤 다시 시도해 주세요. (1회 $5부터)', 'credits'); }
+    if (status === 402) { return new AppError('credits', 'OpenRouter 크레딧이 부족해요. openrouter.ai → Credits에서 충전한 뒤 다시 시도해 주세요. (1회 $5부터)' + suffix, 'credits'); }
     if (status === 403) { return new AppError('forbidden', '이 모델에 접근할 권한이 없어요. ⚙️ 설정에서 모델 ID를 확인해 주세요.' + suffix, 'model'); }
     if (status === 404) { return new AppError('model', '선택한 모델을 찾을 수 없어요. ⚙️ 설정에서 모델 ID를 확인해 주세요.' + suffix, 'model'); }
     if (status === 429) { return new AppError('rate', '요청이 너무 많아요. 잠시 후 다시 시도해 주세요.' + suffix, ''); }
@@ -2246,22 +2228,7 @@
     });
   }
 
-  /* ───────────────────────── modals / lightbox / misc ───────────────────────── */
-  function openLightbox(src, caption, downloadName) {
-    if (!src) { return; }
-    $('lightboxImg').src = src;
-    $('lightboxImg').alt = caption || '이미지 크게 보기';
-    $('lightboxCaption').textContent = caption || '';
-    var save = $('lightboxSave');
-    save.href = src;
-    save.setAttribute('download', downloadName || 'roundtable-image.jpg');
-    $('lightbox').hidden = false;
-  }
-  function closeLightbox() {
-    $('lightbox').hidden = true;
-    $('lightboxImg').removeAttribute('src');
-  }
-
+  /* ───────────────────────── modals / misc ───────────────────────── */
   function copyText(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () {
@@ -2327,15 +2294,6 @@
     });
     $('btnConfirmClear').addEventListener('click', clearChat);
 
-    // 방 크게 보기
-    function zoomRoom() {
-      var scene = CONFIG.scenes.meeting || CONFIG.scenes[Object.keys(CONFIG.scenes)[0]];
-      openLightbox(scene.image, scene.caption, 'roundtable-meeting.jpg');
-    }
-    $('btnZoomRoom').addEventListener('click', zoomRoom);
-    $('btnRoomZoom').addEventListener('click', zoomRoom);
-    $('roomImg').addEventListener('click', zoomRoom);
-
     // room overlay 캐릭터 터치
     $('roomOverlay').addEventListener('click', function (e) {
       var target = e.target;
@@ -2348,21 +2306,11 @@
       }
     });
 
-    // chat list 위임 (이미지 크게보기 / 복사 / 설정 열기)
+    // chat list 위임 (복사 / 설정 열기)
     $('chatList').addEventListener('click', function (e) {
       var t = e.target;
       if (!t) { return; }
-      if (t.classList && t.classList.contains('chat-img')) {
-        openLightbox(t.src, t.alt, 'chat-image.jpg');
-        return;
-      }
       if (t.closest) {
-        var zoomBtn = t.closest('[data-zoom-msg]');
-        if (zoomBtn) {
-          var zm = findMessage(zoomBtn.getAttribute('data-zoom-msg'));
-          if (zm && zm.image) { openLightbox(zm.image, zm.imageAlt || '생성 이미지', 'roundtable-' + zm.id + '.jpg'); }
-          return;
-        }
         var copyBtn = t.closest('[data-copy-msg]');
         if (copyBtn) {
           var cm = findMessage(copyBtn.getAttribute('data-copy-msg'));
@@ -2379,16 +2327,9 @@
       state.autoScroll = isNearBottom();
     }, { passive: true });
 
-    // lightbox
-    $('btnLightboxClose').addEventListener('click', closeLightbox);
-    $('lightbox').addEventListener('click', function (e) {
-      if (e.target === $('lightbox')) { closeLightbox(); }
-    });
-
     // Esc 닫기
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') { return; }
-      if (!$('lightbox').hidden) { closeLightbox(); return; }
       if (!$('confirmModal').hidden) { $('confirmModal').hidden = true; return; }
       if (!$('settingsModal').hidden) { $('settingsModal').hidden = true; }
     });

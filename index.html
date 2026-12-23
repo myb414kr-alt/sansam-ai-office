@@ -28,7 +28,6 @@
       </div>
 
       <div class="top-actions">
-        <button type="button" id="btnZoomRoom" class="icon-btn" title="방 이미지 크게 보기" aria-label="방 이미지 크게 보기">🔍</button>
         <button type="button" id="btnClear" class="icon-btn" title="대화 초기화" aria-label="대화 초기화">🗑️</button>
         <button type="button" id="btnSettings" class="icon-btn" title="설정" aria-label="설정">⚙️<span class="key-dot" id="keyDot" hidden></span></button>
       </div>
@@ -40,7 +39,6 @@
         <div class="room-overlay" id="roomOverlay">
           <div class="room-tip" id="roomTip">💡 캐릭터를 터치해 선택해요</div>
         </div>
-        <button type="button" id="btnRoomZoom" class="room-zoom-btn" title="방 이미지 크게 보기">🔍 크게 보기</button>
       </section>
 
       <div class="drawer-bar" id="drawerBar">
@@ -193,18 +191,6 @@
         <button type="button" class="primary-btn danger-btn" id="btnConfirmClear">지우기</button>
       </div>
     </div>
-  </div>
-
-  <!-- 이미지 크게 보기 -->
-  <div class="lightbox" id="lightbox" hidden>
-    <button type="button" class="lightbox-close" id="btnLightboxClose" aria-label="닫기">✕</button>
-    <figure class="lightbox-inner">
-      <img id="lightboxImg" alt="이미지 크게 보기">
-      <figcaption id="lightboxCaption"></figcaption>
-      <div class="lightbox-actions">
-        <a id="lightboxSave" class="lightbox-save" href="#" download="roundtable-image.jpg">💾 저장</a>
-      </div>
-    </figure>
   </div>
 
   <div class="toast" id="toast" role="status" hidden></div>

@@ -65,7 +65,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.3.1',
+    version: '1.3.2',
     /* 일반 채팅 기본 응답 방식: 'sequential'(순차·릴레이, 기본) | 'parallel'(동시)
      * 기존 localStorage 설정에 replyMode가 없으면 항상 'sequential'로 동작해요. */
     defaultReplyMode: 'sequential',
@@ -233,15 +233,16 @@
     },
     /* 원탁 회의실 장면 하나로 고정 (v1.3.0 — '각자 자리' 장면 제거)
      * meeting.jpg (1100x619) 기준 좌표(%). 말풍선은 [x, y](말풍선 아래 꼬리 끝),
-     * plate는 이름표 중심 [x, y], hit은 터치 영역 [x, y, width, height] 예요.
-     * 말하는 중 모션(발광 파동 링·이름표 바운스·음파 바)은 hit 영역 중심을 기준으로 해요. */
+     * plate는 이름표 중심 [x, y] (v1.3.2부터 plates: false — 이름표 미표시),
+     * hit은 터치 영역 [x, y, width, height] 예요.
+     * 말하는 중 모션(발광 파동 링·말풍선 바운스)은 hit 영역 중심을 기준으로 해요. */
     scenes: {
       meeting: {
         key: 'meeting',
         label: '원탁 회의실',
         image: 'assets/scenes/meeting.jpg',
         caption: '원탁 회의실',
-        plates: true,
+        plates: false,
         anchors: {
           gpt: {
             bubble: [27.0, 22.5],
