@@ -1035,6 +1035,18 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   background: #fff;
 }
 .field input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(63, 95, 143, .12); }
+.field select {
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  outline: none;
+  font-weight: 600;
+  color: var(--text);
+  background: #fff;
+}
+.field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(63, 95, 143, .12); }
 .settings-actions-row { display: flex; justify-content: flex-end; }
 .credit-note { margin: 0; text-align: center; font-size: 11px; color: var(--muted); }
 

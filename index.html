@@ -125,6 +125,17 @@
         </section>
 
         <section class="settings-section">
+          <h3>💬 응답 방식</h3>
+          <label class="field"><span>AI 답변 순서</span>
+            <select id="settingsReplyMode" class="field-select">
+              <option value="sequential">순차 (릴레이 · 기본)</option>
+              <option value="parallel">동시 (빠름)</option>
+            </select>
+          </label>
+          <p class="settings-note"><b>순차</b>는 고른 AI가 매번 랜덤 순서로 한 명씩 답하고, 앞 AI가 고른 주제나 답변을 읽고 이어서 말해요. <b>동시</b>는 모든 AI가 한 번에 답해요.</p>
+        </section>
+
+        <section class="settings-section">
           <h3>🤖 모델 선택</h3>
           <p class="settings-note">OpenRouter 모델 목록에 적힌 <code>회사/모델명</code> 형식 그대로 입력해요. 목록 맨 위에 가성비 유료 모델 프리셋(예: <code>openai/gpt-6-luna</code>, <code>anthropic/claude-haiku-5.5</code>, <code>google/gemini-3.1-flash-lite</code>, <code>google/gemini-2.5-flash-lite</code>)이 있어요.</p>
 

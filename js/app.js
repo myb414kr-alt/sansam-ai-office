@@ -1,6 +1,8 @@
 /* 산삼의 AI 오피스 — 3대 AI 단톡방 (js/app.js)
  * - OpenRouter API를 브라우저에서 직접 호출 (키는 localStorage에만 저장)
- * - 지피티 / 클로드 / 제미나이 병렬 호출, 토론(랜덤 발화 순서), 팀장 총괄(1회)
+ * - 지피티 / 클로드 / 제미나이 응답: 기본은 순차(릴레이·매번 랜덤 순서) — 직전 AI 답변까지
+ *   컨텍스트에 새로 넣어 이어받게 함. 설정에서 병렬(동시)로 전환 가능
+ * - 토론(랜덤 발화 순서), 팀장 총괄(1회)
  * - 최근 60건 대화 localStorage 저장, 이미지 첨부/생성(800px JPEG 압축)
  */
 (function () {
@@ -78,7 +80,11 @@
   function loadSettings() {
     var stored = null;
     try { stored = JSON.parse(localStorage.getItem(CONFIG.storage.settings) || 'null'); } catch (e) { stored = null; }
-    var out = { apiKey: '', models: Object.assign({}, CONFIG.defaultModels) };
+    var out = {
+      apiKey: '',
+      models: Object.assign({}, CONFIG.defaultModels),
+      replyMode: CONFIG.defaultReplyMode === 'parallel' ? 'parallel' : 'sequential'
+    };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
       if (stored.models && typeof stored.models === 'object') {
@@ -86,8 +92,14 @@
           if (typeof stored.models[k] === 'string' && stored.models[k].trim()) { out.models[k] = stored.models[k].trim(); }
         });
       }
+      /* replyMode가 없는 기존 저장 설정은 자동으로 순차(기본)로 동작해요. */
+      if (stored.replyMode === 'parallel' || stored.replyMode === 'sequential') { out.replyMode = stored.replyMode; }
     }
     return out;
+  }
+
+  function getReplyMode() {
+    return (state.settings && state.settings.replyMode === 'parallel') ? 'parallel' : 'sequential';
   }
 
   function saveSettings() {
@@ -845,9 +857,9 @@
     var card = document.createElement('div');
     card.className = 'welcome-card';
     card.innerHTML = '<h2>👋 어서 와요, ' + escapeHtml(CONFIG.user.name) + '님!</h2>' +
-      '<p>아래 칩으로 부를 AI를 고르고 질문을 보내면 <b>지피티 · 클로드 · 제미나이</b>가 동시에 답해요. ' +
+      '<p>아래 칩으로 부를 AI를 고르고 질문을 보내면 <b>지피티 · 클로드 · 제미나이</b>가 순서대로 이어서 답해요. ' +
       '<b>⚔️ 토론</b>을 누르면 찬성·반대 역할을 나눠 서로 반박하고, <b>🔁 무제한</b>을 누르면 다음 라운드가 자동으로 이어져요. ' +
-      '<b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요.</p>';
+      '<b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요. (⚙️ 설정 → 응답 방식에서 동시 응답과 순차 응답을 바꿀 수 있어요.)</p>';
     wrap.appendChild(card);
 
     if (!hasApiKey()) {
@@ -1408,16 +1420,35 @@
     updateBusyUI();
     var results = {};
     try {
-      await Promise.all(selectedIds.map(function (id) {
-        return runOneCharacterChat(id, results).then(function (res) {
-          results[id] = res;
-        }).catch(function (err) {
-          var ae = toAppError(err);
-          var emsg = { id: uid(), role: 'assistant', speaker: id, kind: 'error', text: ae.message, action: ae.action || '', ts: Date.now() };
-          pushMessage(emsg);
-          results[id] = { ok: false, error: ae };
-        });
-      }));
+      if (getReplyMode() === 'parallel') {
+        await Promise.all(selectedIds.map(function (id) {
+          return runOneCharacterChat(id, results).then(function (res) {
+            results[id] = res;
+          }).catch(function (err) {
+            var ae = toAppError(err);
+            var emsg = { id: uid(), role: 'assistant', speaker: id, kind: 'error', text: ae.message, action: ae.action || '', ts: Date.now() };
+            pushMessage(emsg);
+            results[id] = { ok: false, error: ae };
+          });
+        }));
+      } else {
+        /* 순차(릴레이): 선택된 AI를 매번 랜덤 순서로 한 명씩 호출해요.
+         * 각 AI 호출 직전에 runOneCharacterChat 안에서 buildContextMessages(id)를
+         * 새로 만들기 때문에, 바로 앞에서 끝난 AI의 답변까지 컨텍스트에 들어가요.
+         * 한 명이 오류를 내도 다음 순서의 AI는 계속 진행해요. */
+        var order = shuffle(selectedIds.slice());
+        for (var i = 0; i < order.length; i++) {
+          var id = order[i];
+          try {
+            results[id] = await runOneCharacterChat(id, results);
+          } catch (err) {
+            var ae = toAppError(err);
+            var emsg = { id: uid(), role: 'assistant', speaker: id, kind: 'error', text: ae.message, action: ae.action || '', ts: Date.now() };
+            pushMessage(emsg);
+            results[id] = { ok: false, error: ae };
+          }
+        }
+      }
 
       if (state.ui.leader) {
         var okIds = selectedIds.filter(function (id) {
@@ -1969,6 +2000,7 @@
     $('settingsModelGemini').value = state.settings.models.gemini || '';
     $('settingsModelLeader').value = state.settings.models.leader || '';
     $('settingsModelImage').value = state.settings.models.image || '';
+    $('settingsReplyMode').value = getReplyMode();
     $('keyStatus').hidden = true;
     $('keyStatus').textContent = '';
     $('keyStatus').className = 'key-status';
@@ -1999,6 +2031,8 @@
       leader: trimStr($('settingsModelLeader').value) || CONFIG.defaultModels.leader,
       image: trimStr($('settingsModelImage').value) || CONFIG.defaultModels.image
     };
+    var replyModeEl = $('settingsReplyMode');
+    state.settings.replyMode = (replyModeEl && replyModeEl.value === 'parallel') ? 'parallel' : 'sequential';
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -2288,6 +2322,9 @@
     window.__AI_OFFICE_TEST__.state = state;
     window.__AI_OFFICE_TEST__.startAutoDebate = startAutoDebate;
     window.__AI_OFFICE_TEST__.stopAutoDebate = stopAutoDebate;
+    window.__AI_OFFICE_TEST__.shuffle = shuffle;
+    window.__AI_OFFICE_TEST__.getReplyMode = getReplyMode;
+    window.__AI_OFFICE_TEST__.runChatPipeline = runChatPipeline;
   }
 
   if (document.readyState === 'loading') {
