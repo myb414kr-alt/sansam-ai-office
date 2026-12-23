@@ -208,21 +208,7 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 }
 .room-tip.hidden { opacity: 0; }
 
-/* character hit areas / speech bubbles / nameplates */
-.char-hit {
-  position: absolute;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  background: transparent;
-  border-radius: 16px;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background .15s ease, box-shadow .15s ease;
-}
-.char-hit:hover { background: rgba(255, 255, 255, .10); box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .45); }
-.char-hit:active { background: rgba(255, 255, 255, .18); }
-.char-hit:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* speech bubbles / halos (v1.4.0 — 그림 터치 선택 영역 제거, 발광 링·말풍선 모션만 유지) */
 
 /* v1.3.1 말하는 중 모션 ① — 캐릭터 주변 파스텔 발광 파동 링 (Audio Halo) */
 .char-halo {
@@ -433,7 +419,6 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 }
 .app.drawer-expanded .char-bubble::after { display: none; }
 .app.drawer-expanded .bubble-dots i { width: 4px; height: 4px; }
-.app.drawer-expanded .char-hit { top: 0 !important; height: 100% !important; }
 
 /* ───── Chat ───── */
 .chat {
@@ -1062,6 +1047,9 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 }
 .field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(63, 95, 143, .12); }
 .field select.model-select { width: 100%; font-size: 12px; font-weight: 500; line-height: 1.5; }
+.tone-char-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.field .tone-select { font-size: 12px; font-weight: 500; padding: 7px 9px; width: 100%; }
+.tone-field span { font-size: 11.5px; }
 .field input.model-custom-input { margin-top: 2px; }
 .field input[hidden] { display: none; }
 .settings-actions-row { display: flex; justify-content: flex-end; }

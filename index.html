@@ -35,9 +35,9 @@
 
     <main class="main">
       <section class="room" id="room" aria-label="Roundtable 원탁 회의실">
-        <img id="roomImg" class="room-img" src="assets/scenes/meeting.jpg" alt="Roundtable 원탁 회의실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 하늘색 후드 호스트와 함께 원탁에 둘러앉아 있어요." draggable="false">
+        <img id="roomImg" class="room-img" src="assets/scenes/meeting.jpg" alt="Roundtable 원탁 회의실 — 미니어처 3D 사무실의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 노트북을 펼쳐 앉아 있어요." draggable="false">
         <div class="room-overlay" id="roomOverlay">
-          <div class="room-tip" id="roomTip">💡 캐릭터를 터치해 선택해요</div>
+          <div class="room-tip" id="roomTip">💡 아래 칩으로 부를 AI를 골라요</div>
         </div>
       </section>
 
@@ -126,6 +126,28 @@
             </select>
           </label>
           <p class="settings-note"><b>순차</b>는 고른 AI가 매번 랜덤 순서로 한 명씩 답하고, 앞 AI가 고른 주제나 답변을 읽고 이어서 말해요. <b>동시</b>는 모든 AI가 한 번에 답해요.</p>
+        </section>
+
+        <section class="settings-section" id="toneSection">
+          <h3>🗣️ 말투</h3>
+          <label class="field"><span>🗣️ 기본 말투 (전체)</span>
+            <select id="settingsGlobalTone" class="field-select tone-select" aria-label="기본 말투 (전체)"></select>
+          </label>
+          <p class="settings-note">전체 AI가 기본으로 쓸 말투예요. 아래에서 AI별로 다른 말투를 따로 고를 수도 있어요.</p>
+          <div class="tone-char-grid">
+            <label class="field tone-field"><span>지피티 말투</span>
+              <select id="settingsToneGpt" class="field-select tone-select" aria-label="지피티 말투"></select>
+            </label>
+            <label class="field tone-field"><span>클로드 말투</span>
+              <select id="settingsToneClaude" class="field-select tone-select" aria-label="클로드 말투"></select>
+            </label>
+            <label class="field tone-field"><span>제미나이 말투</span>
+              <select id="settingsToneGemini" class="field-select tone-select" aria-label="제미나이 말투"></select>
+            </label>
+            <label class="field tone-field"><span>팀장 말투</span>
+              <select id="settingsToneLeader" class="field-select tone-select" aria-label="팀장 말투"></select>
+            </label>
+          </div>
         </section>
 
         <section class="settings-section">

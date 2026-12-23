@@ -84,7 +84,9 @@
       apiKey: '',
       models: Object.assign({}, CONFIG.defaultModels),
       replyMode: CONFIG.defaultReplyMode === 'parallel' ? 'parallel' : 'sequential',
-      debateStyle: CONFIG.defaultDebateStyle === 'roles' ? 'roles' : 'free'
+      debateStyle: CONFIG.defaultDebateStyle === 'roles' ? 'roles' : 'free',
+      globalTone: CONFIG.defaultGlobalTone || 'polite',
+      charTones: { gpt: CONFIG.defaultCharTone || 'follow', claude: CONFIG.defaultCharTone || 'follow', gemini: CONFIG.defaultCharTone || 'follow', leader: CONFIG.defaultCharTone || 'follow' }
     };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
@@ -97,8 +99,59 @@
       if (stored.replyMode === 'parallel' || stored.replyMode === 'sequential') { out.replyMode = stored.replyMode; }
       /* debateStyle이 없는 기존 저장 설정은 자동으로 자유 토론(기본)으로 동작해요. */
       if (stored.debateStyle === 'free' || stored.debateStyle === 'roles') { out.debateStyle = stored.debateStyle; }
+      /* v1.4.0 말투: 저장된 값이 없거나 알 수 없는 키면 기본값(polite / follow)으로 동작해요. */
+      if (typeof stored.globalTone === 'string' && isValidToneKey(stored.globalTone)) { out.globalTone = stored.globalTone; }
+      if (stored.charTones && typeof stored.charTones === 'object') {
+        ['gpt', 'claude', 'gemini', 'leader'].forEach(function (k) {
+          var v = stored.charTones[k];
+          if (v === 'follow' || isValidToneKey(v)) { out.charTones[k] = v; }
+        });
+      }
     }
     return out;
+  }
+
+  /* ───────────────────────── v1.4.0 말투 프리셋 ───────────────────────── */
+  function tonePresetByKey(key) {
+    var list = CONFIG.tonePresets || [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].key === key) { return list[i]; }
+    }
+    return null;
+  }
+
+  function isValidToneKey(key) {
+    return !!tonePresetByKey(key);
+  }
+
+  function getGlobalTone() {
+    var g = state.settings && state.settings.globalTone;
+    return (typeof g === 'string' && isValidToneKey(g)) ? g : (CONFIG.defaultGlobalTone || 'polite');
+  }
+
+  function getCharTone(charId) {
+    var t = (state.settings && state.settings.charTones) ? state.settings.charTones[charId] : 'follow';
+    if (t && t !== 'follow' && isValidToneKey(t)) { return t; }
+    return 'follow';
+  }
+
+  /* 그 캐릭터의 실제 말투 키 = charTones[id] !== 'follow' ? charTones[id] : globalTone */
+  function getToneForCharacter(charId) {
+    var own = getCharTone(charId);
+    return own !== 'follow' ? own : getGlobalTone();
+  }
+
+  /* 캐릭터의 기본 프롬프트 + 선택된 말투 지시(최우선). 기본 프롬프트에는 말투 고정 지시가 없어서
+   * 어떤 말투를 골라도(사극·반말·전라도 사투리 등) 충돌하지 않아요. */
+  function buildSystemPrompt(charId) {
+    var ch = CONFIG.characters[charId];
+    var base = ch ? ch.systemPrompt : '';
+    var preset = tonePresetByKey(getToneForCharacter(charId));
+    if (!preset) { preset = (CONFIG.tonePresets && CONFIG.tonePresets[0]) || { instruction: '' }; }
+    var toneLine = '■ 말투 지시 (최우선): ' + preset.instruction +
+      ' 위의 일반 안내보다 이 말투 지시를 우선해서 답변 전체를 이 말투로 써 주세요.' +
+      ' 어떤 말투를 골라도 답변 맨 앞에 [이름] 같은 대괄호 이름 접두어는 붙이지 마세요.';
+    return base ? (base + '\n\n' + toneLine) : toneLine;
   }
 
   function getReplyMode() {
@@ -360,7 +413,7 @@
     var img = $('roomImg');
     if (!img || !scene) { return; }
     img.src = scene.image;
-    img.alt = 'Roundtable 원탁 회의실 — 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이와 하늘색 후드 호스트가 원탁에 둘러앉아 있어요.';
+    img.alt = 'Roundtable 원탁 회의실 — 미니어처 3D 사무실의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 노트북을 펼쳐 앉아 있어요.';
     buildRoomOverlays();
   }
 
@@ -376,7 +429,8 @@
       var pos = scene.anchors[id];
       if (!pos) { return; }
 
-      // 말하는 중 발광 파동 링 (Audio Halo) — 터치 영역 중심에 두고, 말할 때만 보여요
+      // 말하는 중 발광 파동 링 (Audio Halo) — 독립 오버레이 요소(pointer-events: none),
+      // 말할 때만 보여요. v1.4.0부터 그림 터치로 AI를 고르는 기능은 없어요(칩 버튼으로만 선택).
       var halo = document.createElement('div');
       halo.className = 'char-halo dyn';
       halo.setAttribute('data-halo', id);
@@ -386,18 +440,6 @@
       halo.style.setProperty('--c', ch.accent);
       halo.innerHTML = '<span class="halo-ring"></span><span class="halo-ring ring-2"></span>';
       overlay.appendChild(halo);
-
-      // 캐릭터 터치 영역
-      var hit = document.createElement('button');
-      hit.type = 'button';
-      hit.className = 'char-hit dyn';
-      hit.setAttribute('data-char', id);
-      hit.style.left = pos.hit[0] + '%';
-      hit.style.top = pos.hit[1] + '%';
-      hit.style.width = pos.hit[2] + '%';
-      hit.style.height = pos.hit[3] + '%';
-      hit.title = ch.name + ' 켜기 / 끄기';
-      overlay.appendChild(hit);
 
       // ••• 말풍선
       var bub = document.createElement('div');
@@ -450,10 +492,6 @@
       Array.prototype.forEach.call(plates, function (p) {
         p.classList.toggle('selected', on);
         p.setAttribute('aria-label', ch.name + (on ? ' 선택 해제' : ' 선택'));
-      });
-      var hits = document.querySelectorAll('.char-hit[data-char="' + id + '"]');
-      Array.prototype.forEach.call(hits, function (h) {
-        h.setAttribute('aria-label', ch.name + (on ? ' 선택 해제' : ' 선택'));
       });
       applySpeakingState(id, !!state.thinking[id]);
     });
@@ -1285,7 +1323,7 @@
 
   function buildContextMessages(charId) {
     var ch = CONFIG.characters[charId];
-    var arr = [{ role: 'system', content: ch.systemPrompt }];
+    var arr = [{ role: 'system', content: buildSystemPrompt(charId) }];
     var hist = state.messages.filter(function (m) {
       return m.role !== 'system' && m.kind !== 'system' && m.kind !== 'error' && m.kind !== 'summary' && !m.streaming;
     });
@@ -1548,12 +1586,12 @@
     });
     var instruction;
     if (opts.kind === 'debate') {
-      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. 친근한 존댓말로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
+      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     } else {
-      instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요. 친근한 존댓말로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
+      instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요. 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     }
     var apiMessages = [
-      { role: 'system', content: CONFIG.characters.leader.systemPrompt },
+      { role: 'system', content: buildSystemPrompt('leader') },
       { role: 'user', content: instruction + '\n\n' + lines.join('\n\n') }
     ];
     var msg = null;
@@ -1647,7 +1685,7 @@
       '- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.',
       '- 역할 배정은 없어요. 각자 자기 진짜 생각대로 자연스럽게 말하되, 앞선 발언자와 똑같은 말만 반복하지 말고 반드시 다른 시각이나 보완점·반론을 하나씩 보태 주세요.',
       '- 앞선 발언자가 있으면 이름을 불러 이어받거나 정중히 반박해도 좋아요.',
-      '- 항상 친근한 존댓말로, 4~6문장 이내로 말하세요.',
+      '- 말투는 시스템의 말투 지시를 따르고, 4~6문장 이내로 말하세요.',
       '- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.'
     ].join('\n');
   }
@@ -1670,7 +1708,7 @@
       parts.push('■ 토론 주제: 지금 대화에서 가장 최근에 다룬 주제 하나에만 집중하세요.');
     }
     if (isRoles) {
-      parts.push('■ 토론 규칙:\n- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.\n- 앞선 발언자의 주장은 이름을 불러 직접 반박하세요.\n- 항상 친근한 존댓말로, 4~6문장 이내로 말하세요.\n- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.\n' + role.guide);
+      parts.push('■ 토론 규칙:\n- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.\n- 앞선 발언자의 주장은 이름을 불러 직접 반박하세요.\n- 말투는 시스템의 말투 지시를 따르고, 4~6문장 이내로 말하세요.\n- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.\n' + role.guide);
     } else {
       parts.push(freeDebateRules());
     }
@@ -1689,7 +1727,7 @@
       : ('■ 당신(' + ch.name + ')의 차례 — 자기 생각을 자연스럽게 말해 주세요.'));
 
     var apiMessages = [
-      { role: 'system', content: ch.systemPrompt },
+      { role: 'system', content: buildSystemPrompt(id) },
       { role: 'user', content: parts.join('\n\n') }
     ];
     setThinking(id, true);
@@ -2042,6 +2080,44 @@
   ];
   var CUSTOM_MODEL_VALUE = '__custom__';
 
+  /* v1.4.0 말투 드롭다운: 전체 1개 + AI별 4개(지피티·클로드·제미나이·팀장). 한 줄 직접 입력 칸은 없어요. */
+  var TONE_FIELDS = [
+    { key: 'gpt', selectId: 'settingsToneGpt' },
+    { key: 'claude', selectId: 'settingsToneClaude' },
+    { key: 'gemini', selectId: 'settingsToneGemini' },
+    { key: 'leader', selectId: 'settingsToneLeader' }
+  ];
+
+  function buildToneSelects() {
+    var list = CONFIG.tonePresets || [];
+    var defaultKey = CONFIG.defaultGlobalTone || 'polite';
+    var globalSel = $('settingsGlobalTone');
+    if (globalSel) {
+      globalSel.innerHTML = '';
+      list.forEach(function (p) {
+        var opt = document.createElement('option');
+        opt.value = p.key;
+        opt.textContent = p.label + (p.key === defaultKey ? ' (기본)' : '');
+        globalSel.appendChild(opt);
+      });
+    }
+    TONE_FIELDS.forEach(function (f) {
+      var sel = $(f.selectId);
+      if (!sel) { return; }
+      sel.innerHTML = '';
+      var follow = document.createElement('option');
+      follow.value = 'follow';
+      follow.textContent = '전체 말투 따르기';
+      sel.appendChild(follow);
+      list.forEach(function (p) {
+        var opt = document.createElement('option');
+        opt.value = p.key;
+        opt.textContent = p.label;
+        sel.appendChild(opt);
+      });
+    });
+  }
+
   function modelFieldByKey(key) {
     for (var i = 0; i < MODEL_FIELDS.length; i++) {
       if (MODEL_FIELDS[i].key === key) { return MODEL_FIELDS[i]; }
@@ -2117,6 +2193,12 @@
     $('settingsApiKey').type = 'password';
     $('btnToggleKey').textContent = '👁️';
     buildModelSelects();
+    buildToneSelects();
+    $('settingsGlobalTone').value = getGlobalTone();
+    TONE_FIELDS.forEach(function (f) {
+      var sel = $(f.selectId);
+      if (sel) { sel.value = getCharTone(f.key); }
+    });
     $('settingsModelImage').value = state.settings.models.image || '';
     $('settingsReplyMode').value = getReplyMode();
     $('settingsDebateStyle').value = getDebateStyle();
@@ -2153,6 +2235,17 @@
     state.settings.replyMode = (replyModeEl && replyModeEl.value === 'parallel') ? 'parallel' : 'sequential';
     var debateStyleEl = $('settingsDebateStyle');
     state.settings.debateStyle = (debateStyleEl && debateStyleEl.value === 'roles') ? 'roles' : 'free';
+    /* v1.4.0 말투: 이 10종 키(또는 'follow') 외의 값은 기본값으로 돌려요. */
+    var globalToneEl = $('settingsGlobalTone');
+    var globalToneVal = globalToneEl ? globalToneEl.value : '';
+    state.settings.globalTone = isValidToneKey(globalToneVal) ? globalToneVal : (CONFIG.defaultGlobalTone || 'polite');
+    var charTones = {};
+    TONE_FIELDS.forEach(function (f) {
+      var sel = $(f.selectId);
+      var v = sel ? sel.value : 'follow';
+      charTones[f.key] = (v === 'follow' || isValidToneKey(v)) ? v : 'follow';
+    });
+    state.settings.charTones = charTones;
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -2294,17 +2387,7 @@
     });
     $('btnConfirmClear').addEventListener('click', clearChat);
 
-    // room overlay 캐릭터 터치
-    $('roomOverlay').addEventListener('click', function (e) {
-      var target = e.target;
-      if (target && target.closest) {
-        var btn = target.closest('[data-char]');
-        if (btn) {
-          toggleCharacter(btn.getAttribute('data-char'));
-          return;
-        }
-      }
-    });
+    // v1.4.0: 원탁 그림 터치로 AI를 고르는 기능은 제거 — AI 선택은 아래 칩 버튼으로만 해요.
 
     // chat list 위임 (복사 / 설정 열기)
     $('chatList').addEventListener('click', function (e) {
@@ -2361,6 +2444,7 @@
 
     buildAiChips();
     fillDatalists();
+    buildToneSelects();
     setupComposer();
     setupChipScrolling();
     setupDrawer();
@@ -2410,6 +2494,11 @@
     window.__AI_OFFICE_TEST__.getDebateStyle = getDebateStyle;
     window.__AI_OFFICE_TEST__.setThinking = setThinking;
     window.__AI_OFFICE_TEST__.runChatPipeline = runChatPipeline;
+    window.__AI_OFFICE_TEST__.buildSystemPrompt = buildSystemPrompt;
+    window.__AI_OFFICE_TEST__.tonePresetByKey = tonePresetByKey;
+    window.__AI_OFFICE_TEST__.getGlobalTone = getGlobalTone;
+    window.__AI_OFFICE_TEST__.getCharTone = getCharTone;
+    window.__AI_OFFICE_TEST__.getToneForCharacter = getToneForCharacter;
   }
 
   if (document.readyState === 'loading') {
