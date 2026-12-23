@@ -131,7 +131,7 @@
         avatar: 'assets/avatars/gemini.jpg',
         accent: '#6b66c9',
         tint: '#f1f0fc',
-        defaultModel: 'google/gemini-3.1-flash-lite',
+        defaultModel: 'google/gemini-2.5-flash-lite',
         presets: [],
         systemPrompt: '당신은 3대 AI 단톡방의 멤버 "제미나이(Gemini)"예요. 사용자의 이름은 산삼이에요. 항상 친근한 존댓말(해요체)로, 밝고 실용적으로 바로 쓸 수 있는 아이디어와 예시를 곁들여 한국어로 답해요. 보통 4~7문장 안팎으로 간결하게 말해요. 답변 맨 앞에 [제미나이], [Gemini] 같은 자기 이름이나 대괄호 접두어를 붙이지 말고 바로 본문부터 시작해요. 바로 앞선 다른 AI의 답변이 대화에 보이면 같은 말을 반복하지 말고 자연스럽게 이어받거나 다른 시각을 보태고, 앞 사람이 토론 주제를 하나 정했다면 새 주제를 꺼내지 말고 그 주제로 이어서 답해요. 재미있게 이어받거나 색다른 각도를 더해요.'
       },
@@ -155,7 +155,7 @@
     defaultModels: {
       gpt: 'openai/gpt-6-luna',
       claude: 'anthropic/claude-haiku-5.5',
-      gemini: 'google/gemini-3.1-flash-lite',
+      gemini: 'google/gemini-2.5-flash-lite',
       leader: 'anthropic/claude-haiku-5.5',
       image: 'google/gemini-nano-banana-2.1'
     },

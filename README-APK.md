@@ -29,7 +29,7 @@
 | --- | --- | --- |
 | 지피티 (GPT) | `openai/gpt-6-luna` | GPT-6 Luna |
 | 클로드 (Claude) | `anthropic/claude-haiku-5.5` | Haiku 5.5 |
-| 제미나이 (Gemini) | `google/gemini-3.1-flash-lite` | Gemini 3.1 Flash Lite |
+| 제미나이 (Gemini) | `google/gemini-2.5-flash-lite` | Gemini 2.5 Flash Lite |
 | 팀장 (총괄 1회) | `anthropic/claude-haiku-5.5` | Haiku 5.5 |
 | 이미지 생성 | `google/gemini-nano-banana-2.1` | Nano Banana 2.1 |
 
@@ -156,7 +156,7 @@ Android Studio로 열려면: `npx cap open android`
 - **사진 첨부 / 링크 미리보기** — + 버튼으로 사진 첨부(800px JPEG로 자동 압축), 링크를 붙여넣으면
   도메인 미리보기 카드가 함께 붙어요. 이미지를 누르면 크게 볼 수 있어요.
 - **설정 ⚙️** — API 키, 응답 방식(순차·릴레이 기본 / 동시), 모델 선택 드롭다운 4종(지피티·클로드·제미나이·팀장 — 저렴한 순 → 고성능 순, 직접 입력 지원), 이미지 모델, 키 유효성 확인.
-  기본 모델은 가성비 조합(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-3.1-flash-lite`)이에요.
+  기본 모델은 가성비 조합(`openai/gpt-6-luna`, `anthropic/claude-haiku-5.5`, `google/gemini-2.5-flash-lite`)이에요.
 
 ---
 
