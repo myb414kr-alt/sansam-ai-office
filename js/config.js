@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.4.1',
+    version: '1.4.2',
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */

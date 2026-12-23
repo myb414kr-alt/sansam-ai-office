@@ -535,14 +535,13 @@
       b.title = ch.name + ' · ' + state.settings.models[id];
     });
 
-    /* v1.4.1: '전체' 하이라이트는 3명 AI + 팀장 토글까지 4개가 모두 ON일 때만 켜져요. */
-    var allOn = allCharactersOn();
+    var allOn = CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; });
     var chipAll = $('chipAll');
     chipAll.classList.toggle('selected', allOn);
     chipAll.setAttribute('aria-pressed', allOn ? 'true' : 'false');
     chipAll.title = allOn
-      ? '지피티·클로드·제미나이·팀장 모두 선택됨 — 다시 누르면 전체 해제'
-      : '지피티·클로드·제미나이·팀장 모두 부르기';
+      ? '지피티·클로드·제미나이 모두 선택됨 — 다시 누르면 전체 해제'
+      : '지피티·클로드·제미나이 모두 부르기';
 
     var leader = $('chipLeader');
     leader.classList.toggle('selected', !!state.ui.leader);
@@ -580,23 +579,18 @@
     if (!anyOn) { toast('선택된 AI가 없어요. 필요하면 칩을 다시 눌러 켜 주세요.'); }
   }
 
-  /* v1.4.1: '전체'는 3명 AI + 팀장 토글(state.ui.leader)까지 4개를 함께 판단·토글해요.
-   * 하나라도 꺼져 있으면 4개 모두 ON, 4개 모두 ON이면 4개 모두 OFF. */
-  function allCharactersOn() {
-    return CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; }) && !!state.ui.leader;
-  }
-
+  /* '전체'는 기존대로 3명(gpt·claude·gemini)만 토글하고 팀장 토글은 건드리지 않아요.
+   * 팀장은 사용자가 칩을 따로 눌러 ON/OFF 해요. */
   function toggleAllCharacters() {
-    var allOn = allCharactersOn();
+    var allOn = CONFIG.aiOrder.every(function (id) { return !!state.ui.selected[id]; });
     var next = !allOn;
     CONFIG.aiOrder.forEach(function (id) { state.ui.selected[id] = next; });
-    state.ui.leader = next;
     saveUi();
     updateChips();
     dismissTip();
     toast(next
-      ? '✦ 전체 선택 — 지피티·클로드·제미나이·팀장을 모두 불러요.'
-      : '전체 선택을 해제했어요(지피티·클로드·제미나이·팀장). 부를 AI를 골라 주세요.');
+      ? '✦ 전체 선택 — 지피티·클로드·제미나이를 모두 불러요.'
+      : '전체 선택을 해제했어요. 부를 AI를 골라 주세요.');
   }
 
   function updateChipArrows() {
@@ -1096,6 +1090,128 @@
     reader.readAsDataURL(file);
   }
 
+  /* ───────────────────────── 🎤 음성 입력 (Web Speech API · 무료) ─────────────────────────
+   * window.SpeechRecognition || window.webkitSpeechRecognition 지원 환경에서만 동작해요.
+   * 지원하지 않는 WebView/브라우저에서는 안내 토스트만 보여 주고 조용히 끝내요. */
+  var voiceState = { listening: false, recognition: null, baseText: '', needSpace: false };
+
+  function getSpeechRecognitionCtor() {
+    if (typeof window === 'undefined') { return null; }
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  }
+
+  function setVoiceUI(on) {
+    var btn = $('btnVoiceInput');
+    if (!btn) { return; }
+    btn.classList.toggle('is-listening', !!on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? '음성 입력 중지 (한국어)' : '음성 입력 (한국어)';
+  }
+
+  function finishVoiceInput() {
+    voiceState.listening = false;
+    voiceState.recognition = null;
+    setVoiceUI(false);
+  }
+
+  function stopVoiceInput() {
+    var rec = voiceState.recognition;
+    var wasListening = voiceState.listening;
+    finishVoiceInput();
+    if (rec && typeof rec.stop === 'function') {
+      try { rec.stop(); } catch (e) { /* ignore */ }
+    }
+    return wasListening;
+  }
+
+  function extractVoiceTranscript(evt) {
+    var text = '';
+    var results = (evt && evt.results) ? evt.results : [];
+    for (var i = 0; i < results.length; i++) {
+      var res = results[i];
+      if (!res) { continue; }
+      var alt = res[0] || res;
+      if (alt && typeof alt.transcript === 'string') { text += alt.transcript; }
+    }
+    return trimStr(text);
+  }
+
+  function notifyInputChanged(input) {
+    try {
+      if (typeof Event === 'function') {
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      } else {
+        input.dispatchEvent({ type: 'input' });
+      }
+    } catch (e) {
+      try { input.dispatchEvent({ type: 'input' }); } catch (e2) { /* ignore */ }
+    }
+  }
+
+  function toggleVoiceInput() {
+    if (voiceState.listening) {
+      stopVoiceInput();
+      return;
+    }
+    var Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      toast('이 환경에서는 음성인식을 지원하지 않아요. 키보드 마이크 버튼을 이용해 주세요.');
+      return;
+    }
+    var rec;
+    try {
+      rec = new Ctor();
+    } catch (e) {
+      toast('이 환경에서는 음성인식을 지원하지 않아요. 키보드 마이크 버튼을 이용해 주세요.');
+      return;
+    }
+    rec.lang = 'ko-KR';
+    rec.interimResults = true;
+    rec.continuous = false;
+
+    voiceState.recognition = rec;
+    voiceState.listening = true;
+    var inputEl = $('input');
+    voiceState.baseText = inputEl ? (inputEl.value || '') : '';
+    voiceState.needSpace = !!voiceState.baseText && !/\s$/.test(voiceState.baseText);
+    setVoiceUI(true);
+
+    rec.onresult = function (evt) {
+      if (voiceState.recognition !== rec) { return; }
+      var transcript = extractVoiceTranscript(evt);
+      if (!transcript) { return; }
+      var input = $('input');
+      if (!input) { return; }
+      input.value = voiceState.baseText + (voiceState.needSpace ? ' ' : '') + transcript;
+      notifyInputChanged(input);
+    };
+    rec.onerror = function (evt) {
+      var isCurrent = voiceState.recognition === rec;
+      var err = (evt && evt.error) || '';
+      if (isCurrent) { finishVoiceInput(); }
+      if (!isCurrent || err === 'aborted') { return; }
+      if (err === 'not-allowed' || err === 'service-not-allowed') {
+        toast('마이크 권한이 허용되지 않았어요. 키보드 마이크를 이용해 주세요.');
+      } else if (err === 'no-speech') {
+        toast('목소리가 들리지 않았어요. 다시 눌러 말씀해 주세요.');
+      } else {
+        toast('음성인식 중 문제가 생겼어요. 다시 눌러 말씀해 주세요.');
+      }
+    };
+    rec.onend = function () {
+      if (voiceState.recognition === rec) { finishVoiceInput(); }
+    };
+
+    try {
+      rec.start();
+    } catch (e) {
+      finishVoiceInput();
+      toast('음성인식을 시작하지 못했어요. 다시 눌러 말씀해 주세요.');
+      return;
+    }
+    toast('말씀해 주세요… (다시 누르면 중지)');
+  }
+
   function setupComposer() {
     var input = $('input');
     var form = $('composer');
@@ -1117,6 +1233,8 @@
       handleSend();
     });
     $('btnAttach').addEventListener('click', function () { $('fileInput').click(); });
+    var voiceBtn = $('btnVoiceInput');
+    if (voiceBtn) { voiceBtn.addEventListener('click', function () { toggleVoiceInput(); }); }
     $('fileInput').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
       handleFile(f);
@@ -1422,6 +1540,7 @@
   async function handleSend() {
     // 사용자가 직접 새 메시지를 보내면 진행 중인 무제한 토론은 자동 정지
     if (state.autoDebate.active) { stopAutoDebate('manual'); }
+    if (voiceState.listening) { stopVoiceInput(); }
     if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다려 주세요.'); return; }
     var input = $('input');
     var text = trimStr(input.value);
@@ -2509,6 +2628,8 @@
     window.__AI_OFFICE_TEST__.runChatPipeline = runChatPipeline;
     window.__AI_OFFICE_TEST__.buildSystemPrompt = buildSystemPrompt;
     window.__AI_OFFICE_TEST__.buildContextMessages = buildContextMessages;
+    window.__AI_OFFICE_TEST__.toggleVoiceInput = toggleVoiceInput;
+    window.__AI_OFFICE_TEST__.voiceState = voiceState;
     window.__AI_OFFICE_TEST__.tonePresetByKey = tonePresetByKey;
     window.__AI_OFFICE_TEST__.getGlobalTone = getGlobalTone;
     window.__AI_OFFICE_TEST__.getCharTone = getCharTone;
