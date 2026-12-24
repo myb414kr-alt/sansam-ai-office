@@ -23,12 +23,19 @@
   --leader: #3a3f48;
   --leader-text: #f3f4f6;
   --radius: 16px;
+  /* v1.6.5 🔤 글자 크기 — ⚙️ 설정 > 글자 크기(작게 13.5px / 보통 15px / 크게 16.5px) */
+  --msg-font-size: 15px;
   --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 6px 20px rgba(16, 24, 40, .06);
   --font: system-ui, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 
 * { box-sizing: border-box; }
+
+/* v1.6.5 🔤 글자 크기 3단계 — 설정에서 고른 값을 <html data-msg-size>로 바로 반영해요. */
+:root[data-msg-size="small"] { --msg-font-size: 13.5px; }
+:root[data-msg-size="normal"] { --msg-font-size: 15px; }
+:root[data-msg-size="large"] { --msg-font-size: 16.5px; }
 
 html, body {
   height: 100%;
@@ -200,12 +207,33 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   transition: object-position .26s ease;
 }
 
+/* v1.6.5 🎬 대기 중 무한 루프 영상 — meeting.jpg(포스터/폴백) 위, thinking·talking 오버레이 아래(z-index 1 < 2) */
+.room-idle-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 50%;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  z-index: 1;
+  transition: object-position .26s ease;
+}
+.room-img-idle {
+  position: relative;
+  z-index: 0;
+}
+
 /* v1.6.0 표정/포즈 3종 레이어 — 같은 좌표로 겹쳐 두고 #room[data-mood]에 따라 opacity 크로스페이드(0.35s) */
 .room-mood {
   position: absolute;
   inset: 0;
   opacity: 0;
   pointer-events: none;
+  z-index: 2;
   transition: object-position .26s ease, opacity .35s ease;
 }
 .room[data-mood="thinking"] .room-mood-thinking { opacity: 1; }
@@ -214,6 +242,7 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .room-overlay {
   position: absolute;
   inset: 0;
+  z-index: 3;
   pointer-events: none;
 }
 .room-tip {
@@ -433,6 +462,7 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   max-height: 86px;
 }
 .app.drawer-expanded .room-img { object-position: 50% 46%; }
+.app.drawer-expanded .room-idle-video { object-position: 50% 46%; }
 .app.drawer-expanded .room-tip { opacity: 0; pointer-events: none; }
 .app.drawer-expanded .name-plate { display: none; }
 .app.drawer-expanded .char-bubble {
@@ -542,9 +572,9 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 
 .msg-bubble {
   border-radius: 16px;
-  padding: 10px 13px;
-  font-size: 14.4px;
-  line-height: 1.62;
+  padding: 12px 15px;
+  font-size: var(--msg-font-size);
+  line-height: 1.7;
   word-break: break-word;
   overflow-wrap: anywhere;
   border: 1px solid var(--line);
@@ -571,14 +601,17 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 }
 .msg.leader.error .msg-bubble { background: #fff7ed !important; color: #8a3b12 !important; }
 
-.msg-text p { margin: 0 0 7px; }
+/* v1.6.5 📖 가독성 — 문단·리스트 간격을 넉넉하게 (줄간격 1.7은 .msg-bubble에 있어요) */
+.msg-text p { margin: 0 0 0.7em; }
+.msg-text p + p { margin-top: 0.7em; }
 .msg-text p:last-child { margin-bottom: 0; }
-.msg-text ul, .msg-text ol { margin: 3px 0 8px; padding-left: 20px; }
-.msg-text li { margin: 2px 0; }
+.msg-text ul, .msg-text ol { margin: 0.55em 0; padding-left: 22px; }
+.msg-text li { margin: 0.25em 0; }
+.msg-text li + li { margin-top: 0.35em; }
 .msg-text strong { font-weight: 800; }
 .msg-text code {
   font-family: var(--mono);
-  font-size: 12.6px;
+  font-size: 0.88em;
   background: rgba(15, 23, 42, .07);
   padding: 1px 5px;
   border-radius: 5px;
@@ -589,9 +622,9 @@ button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
   padding: 10px 12px;
   border-radius: 10px;
   overflow-x: auto;
-  font-size: 12.4px;
-  line-height: 1.5;
-  margin: 6px 0 8px;
+  font-size: 0.86em;
+  line-height: 1.55;
+  margin: 0.55em 0 0.75em;
 }
 .msg-text pre code { background: transparent; padding: 0; color: inherit; }
 .msg-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }

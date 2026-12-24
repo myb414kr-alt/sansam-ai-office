@@ -222,14 +222,25 @@
    * 2단계(초경량 LLM, 애매한 문장만): 이름이 등장했지만 확실한 호출이 아니거나(3인칭·서술),
    *   "너희들/얘들아/다들/모두"와 이름이 함께 나오거나, "빼고·제외·말고·방금 말한·아까 말한·만 대답" 같은
    *   문맥·부정·제외 표현이 있을 때만 라우터 모델에 물어봐요(최대 2.5초, temperature 0, max_tokens 40).
-   *   네트워크 오류·타임아웃·JSON 파싱 실패·빈 응답이면 조용히 1단계 규칙 결과로 폴백해 채팅이 절대 막히지 않아요. */
+   *   네트워크 오류·타임아웃·JSON 파싱 실패·빈 응답이면 조용히 1단계 규칙 결과로 폴백해 채팅이 절대 막히지 않아요.
+   * v1.6.5 1:1 대화 연속성 라우터 트리거 확장:
+   *   - 조건 A(2인칭 단수 대명사): "너·너는·너가·니가·네가·넌·너도·너만·너한테·니·네·그쪽" → true
+   *     ("너희·너희들·너네" 같은 복수형은 제외 — 전체 호출로 처리)
+   *   - 조건 B(직전 턴 1명 단독 응답): 직전 사용자 메시지 이후 AI(팀장 포함)가 딱 1명만 답했으면
+   *     잡담·전체 호출어(너희들/얘들아/다들/모두)가 아닌 한 → true (라우터가 1:1 맥락을 보고 이어서 답할지 판단)
+   *   - 그래도 가벼운 잡담(isSmallTalkMessage)·확실한 호격(@제미니·클로드야·팀장아)·라우터 OFF는 LLM 0회! */
   var SMART_ROUTER_CONTEXT_RE = /(빼고|제외|말고|방금\s*(?:한\s*말|말한|답변한|대답한|말씀)|아까\s*(?:한\s*말|말한|답변한|대답한|말씀)|만\s*(?:대답|답변|말해))/;
-  var SMART_ROUTER_GROUP_RE = /(너희들|얘들아|다들|모두)/;
+  var SMART_ROUTER_GROUP_RE = /(너희들|너희|너네|얘들아|다들|모두)/;
+  /* v1.6.5 조건 A: 한국어 2인칭 단수 대명사. 단어 경계(앞뒤 공백·문장부호·문장 끝) 안에서만 잡아요.
+   * "너희·너희들·너네" 같은 복수형은 경계 조건 때문에 자연히 빠져요. */
+  var SMART_ROUTER_SECOND_PERSON_RE = /(?:^|[\s,.!?~…"'(\[{])(?:너|너는|너가|니가|네가|넌|너도|너만|너한테|니|네|그쪽)(?=[\s,.!?~…"')\]}!]|$)/;
+  var SMART_ROUTER_SOLO_FOLLOWUP_HINT = '⑤ 직전에 한 명의 캐릭터가 방금 단독으로 대답했고, 사용자가 2인칭(너·니가 등)이나 후속 질문으로 이어가면 그 직전 발화자를 최우선 후보로 고려해 targets에 넣으세요. ⑥ 단, "다들"·"너희들"처럼 여러 명을 부르거나 "김치볶음밥 만드는법"처럼 완전히 다른 새 주제 질문이면 []로 두세요. ';
   var SMART_ROUTER_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 스마트 멘션 라우터예요. 사용자의 한 마디를 어느 캐릭터가 대답해야 할지 판단해요. ' +
     '방에는 4명의 캐릭터가 있어요: gpt(지피티·챗지피티·gpt), claude(클로드·claude), gemini(제미나이·제미니·gemini), leader(팀장·솔라·leader). ' +
     '규칙: ① 특정 캐릭터를 직접 부르거나 그 캐릭터에게만 말하면 그 id만 targets에 넣으세요. ' +
     '② "팀장 빼고", "클로드 말고"처럼 특정 캐릭터를 제외하면 나머지 대화 상대 id들을 넣으세요. ' +
     '③ 여러 명에게 의견을 물으면 그 id들을 넣으세요. ④ 누구도 특정하지 않았거나 모두에게 물으면 []로 두세요. ' +
+    SMART_ROUTER_SOLO_FOLLOWUP_HINT +
     '응답은 다른 설명 없이 {"targets": ["gpt"]} 형태의 JSON 하나만 출력하세요. targets에는 gpt, claude, gemini, leader 중 유효한 id만 넣으세요.';
 
   function isSmartRouterEnabled() {
@@ -238,16 +249,55 @@
     return true;
   }
 
-  /* 2단계(LLM 라우터)가 필요한 애매한 문장인지 판단해요. 확실한 호격·이름 없는 문장·잡담은 false(LLM 0회). */
-  function needsSmartRouter(text) {
+  /* v1.6.5 조건 B: 직전 사용자 메시지 이후 AI(팀장 포함)가 딱 1명만 답했는지 판별해요.
+   * - 팀장 지휘 모드의 '힌트 말풍선(dispatch)'·오류·시스템 메시지는 '답변'으로 세지 않아요.
+   * - 한 명만 답했다면 그 speaker id(예: 'leader', 'gpt')를, 아니면 null을 돌려줘요.
+   * - recentMessages가 없으면 state.messages를 사용해요. */
+  function getSoloResponderAfterLastUser(recentMessages) {
+    var msgs = Array.isArray(recentMessages) ? recentMessages
+      : ((state && Array.isArray(state.messages)) ? state.messages : []);
+    if (!msgs || !msgs.length) { return null; }
+    var lastUserIdx = -1;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      var m = msgs[i];
+      if (!m || m.role !== 'user') { continue; }
+      if (m.kind === 'system' || m.kind === 'error') { continue; }
+      lastUserIdx = i;
+      break;
+    }
+    if (lastUserIdx === -1 || lastUserIdx >= msgs.length - 1) { return null; }
+    var speakers = [];
+    for (var k = lastUserIdx + 1; k < msgs.length; k++) {
+      var x = msgs[k];
+      if (!x || x.role !== 'assistant') { continue; }
+      if (x.kind === 'dispatch' || x.kind === 'system' || x.kind === 'error') { continue; }
+      if (x.streaming) { continue; }
+      if (!trimStr(x.text || '')) { continue; }
+      var sp = String(x.speaker || '');
+      if (!sp) { continue; }
+      if (speakers.indexOf(sp) === -1) { speakers.push(sp); }
+    }
+    if (speakers.length !== 1) { return null; }
+    return speakers[0];
+  }
+
+  /* 2단계(LLM 라우터)가 필요한 문장인지 판단해요. 확실한 호격·이름 없는 문장·잡담은 false(LLM 0회). */
+  function needsSmartRouter(text, recentMessages) {
     var s = String(text == null ? '' : text);
     if (!trimStr(s)) { return false; }
     if (isSmallTalkMessage(s)) { return false; }
+    if (hasExplicitVocative(s)) { return false; }  /* 확실한 호격(@제미니·클로드야·팀장아)은 라우터 0회 */
+    /* 조건 A: 2인칭 단수 대명사("너 재밌는 얘기좀해봐" 등) → 라우터가 대화 상대를 판단해요. */
+    if (SMART_ROUTER_SECOND_PERSON_RE.test(s)) { return true; }
+    var isGroupCall = SMART_ROUTER_GROUP_RE.test(s);
+    /* 조건 B: 직전 턴에 AI(팀장 포함)가 딱 1명만 답했으면 1:1 대화 맥락으로 라우터에 물어봐요.
+     * 전체 호출어("너희들/얘들아/다들/모두")가 있으면 전원 응답으로 돌려보내요. */
+    if (!isGroupCall && getSoloResponderAfterLastUser(recentMessages)) { return true; }
     if (SMART_ROUTER_CONTEXT_RE.test(s)) { return true; }
     if (!containsCharacterAlias(s)) { return false; }
     var mentioned = detectMentionedCharacters(s);
     if (!mentioned.length) { return true; }  /* 이름은 있지만 확실한 호출이 아님(3인칭·서술 등) */
-    if (SMART_ROUTER_GROUP_RE.test(s) && !hasExplicitVocative(s)) { return true; }  /* 전체 호칭 + 이름 */
+    if (isGroupCall) { return true; }  /* 전체 호칭 + 이름 */
     return false;
   }
 
@@ -274,6 +324,12 @@
         return '[' + who + '] ' + t;
       });
       lines.push('■ 최근 대화:\n' + ctx.join('\n'));
+    }
+    /* v1.6.5: 직전 턴이 1명 단독 응답이면 라우터에게 직전 발화자를 알려줘요(2인칭·후속 질문이면 최우선 후보). */
+    var soloSpeaker = getSoloResponderAfterLastUser(state.messages);
+    if (soloSpeaker) {
+      var soloName = (CONFIG.characters[soloSpeaker] && CONFIG.characters[soloSpeaker].name) || soloSpeaker;
+      lines.push('■ 직전 턴: 방금 [' + soloName + '](' + soloSpeaker + ') 한 명만 단독으로 대답했어요. 사용자가 2인칭(너·니가 등)이나 후속 질문으로 이어가면 직전 발화자(' + soloSpeaker + ')를 최우선 후보로 고려하고, "다들"·"너희들" 또는 완전히 다른 새 주제 질문이면 []로 두세요.');
     }
     lines.push('■ 지금 사용자 문장:\n' + String(text || ''));
     lines.push('■ 출력: {"targets": [...]} 형태의 JSON 하나만');
@@ -355,7 +411,7 @@
    * 돌려주는 값: { mentioned: [id...], source: 'rule' | 'llm' | 'rule-fallback' } */
   async function resolveRoutingWithHybrid(text, activeIds) {
     var ruleMentioned = detectMentionedCharacters(text);
-    if (!needsSmartRouter(text) || !isSmartRouterEnabled()) {
+    if (!needsSmartRouter(text, state.messages) || !isSmartRouterEnabled()) {
       return { mentioned: ruleMentioned, source: 'rule' };
     }
     var routed = await callSmartRouter(text, activeIds);
@@ -427,7 +483,9 @@
       /* v1.5.1 👑 팀장 지휘 모드 — 기본 ON(true). 저장된 값이 없으면 ON으로 동작해요. */
       leaderDelegateEnabled: CONFIG.defaultLeaderDelegateEnabled !== false,
       /* v1.6.2 스마트 멘션 라우터 — 기본 ON(CONFIG.router.enabled). 저장된 값이 없으면 ON으로 동작해요. */
-      smartRouterEnabled: !(CONFIG.router && CONFIG.router.enabled === false)
+      smartRouterEnabled: !(CONFIG.router && CONFIG.router.enabled === false),
+      /* v1.6.5 🔤 글자 크기 3단계 — 기본 'normal'(15px). */
+      msgFontSize: normalizeMsgFontSize(CONFIG.defaultMsgFontSize || 'normal')
     };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
@@ -464,6 +522,8 @@
       if (typeof stored.leaderDelegateEnabled === 'boolean') { out.leaderDelegateEnabled = stored.leaderDelegateEnabled; }
       /* v1.6.2 스마트 멘션 라우터: 저장된 boolean이 있으면 따르고, 없으면 기본 ON(true). */
       if (typeof stored.smartRouterEnabled === 'boolean') { out.smartRouterEnabled = stored.smartRouterEnabled; }
+      /* v1.6.5 글자 크기: 저장된 값이 small/normal/large 중 하나면 복원, 아니면 기본 보통. */
+      if (typeof stored.msgFontSize === 'string') { out.msgFontSize = normalizeMsgFontSize(stored.msgFontSize); }
     }
     return out;
   }
@@ -509,6 +569,45 @@
     return own !== 'follow' ? own : getGlobalTone();
   }
 
+  /* ───────────────────────── v1.6.5 🔤 글자 크기 3단계 ─────────────────────────
+   * ⚙️ 설정 > 글자 크기: 작게(13.5px) / 보통(15px, 기본) / 크게(16.5px).
+   * <html data-msg-size="...">와 CSS 변수 --msg-font-size를 바로 바꿔 채팅 말풍선에 즉시 반영해요.
+   * 선택하면 미리보기로 즉시 적용되고, 저장을 눌러야 localStorage에 남아요(취소하면 저장값으로 복구). */
+  function msgFontSizeList() {
+    var list = CONFIG.msgFontSizes;
+    return (Array.isArray(list) && list.length) ? list : [
+      { key: 'small', label: '작게', size: '13.5px' },
+      { key: 'normal', label: '보통', size: '15px', isDefault: true },
+      { key: 'large', label: '크게', size: '16.5px' }
+    ];
+  }
+  function normalizeMsgFontSize(v) {
+    var key = String(v == null ? '' : v).trim().toLowerCase();
+    var list = msgFontSizeList();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].key === key) { return key; }
+    }
+    return 'normal';
+  }
+  function msgFontSizePx(key) {
+    var k = normalizeMsgFontSize(key);
+    var list = msgFontSizeList();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].key === k) { return list[i].size; }
+    }
+    return '15px';
+  }
+  function getMsgFontSize() {
+    return normalizeMsgFontSize(state.settings && state.settings.msgFontSize);
+  }
+  function applyMsgFontSize(key) {
+    var k = normalizeMsgFontSize(key);
+    var root = document.documentElement;
+    if (!root) { return; }
+    if (root.setAttribute) { root.setAttribute('data-msg-size', k); }
+    if (root.style && root.style.setProperty) { root.style.setProperty('--msg-font-size', msgFontSizePx(k)); }
+  }
+
   /* ───────────────────────── v1.5.0 공통 배경지식 ─────────────────────────
    * 설정에서 ON이고 내용이 비어 있지 않을 때만 모든 AI(gpt·claude·gemini·팀장 요약·팀장 직접 대화)의
    * 시스템 프롬프트에 붙는 블록이에요. OFF이거나 빈 텍스트면 '' → 프롬프트에 아무것도 추가되지 않아요. */
@@ -536,7 +635,10 @@
       ' 위의 일반 안내보다 이 말투 지시를 우선해서 답변 전체를 이 말투로 써 주세요.' +
       ' 어떤 말투를 골라도 답변 맨 앞에 [이름] 같은 대괄호 이름 접두어는 붙이지 마세요.' +
       ' 말투 지시, 문장 수, 접두어 규칙 같은 메타 지시사항을 답변에 절대 언급하거나 복창하지 말고 바로 본론만 말하세요.';
-    var prompt = base ? (base + '\n\n' + toneLine) : toneLine;
+    /* v1.6.5 📖 프롬프트 가독성 지시 1줄 — 모바일에서 읽기 편하게 문단을 짧게, 항목은 줄바꿈으로 구분.
+     * 이 규칙도 답변에서 복창하지 말라고 함께 명시해요(v1.6.3 복창 금지 원칙 유지). */
+    var readabilityLine = '■ 가독성 지시: 모바일 화면에서 읽기 편하게 한 문단은 2~3문장 이내로 짧게 끊고, 항목이 여러 개면 빈 줄이나 줄바꿈으로 구분해 쓰세요. 이 가독성 지시도 답변에 언급하거나 복창하지 말고 조용히 지키세요.';
+    var prompt = base ? (base + '\n\n' + toneLine + '\n' + readabilityLine) : (toneLine + '\n' + readabilityLine);
     var briefBlock = getSharedBriefBlock();
     if (briefBlock) { prompt += '\n\n' + briefBlock; }
     return prompt;
@@ -997,16 +1099,19 @@
   }
 
   /* 대기 중 아이들 모션: 8~14초마다 2~3초 동안 thinking 또는 talking으로 슬쩍 바꿨다가 idle 복귀.
-   * prefers-reduced-motion: reduce이거나 화면이 보이지 않으면 아예 예약하지 않아요. */
+   * prefers-reduced-motion: reduce이거나 화면이 보이지 않으면 아예 예약하지 않아요.
+   * v1.6.5: idle 무한 루프 영상이 살아 움직이면 이 랜덤 정지 이미지 깜짝 전환은 끄고 영상 자체가 움직여요. */
   function scheduleIdleMotion() {
     stopIdleMotion();
     if (prefersReducedMotion()) { return; }
     if (!isDocumentVisibleNow()) { return; }
     if (computeMood() !== 'idle') { return; }
+    if (isIdleVideoRunning()) { return; }
     var delay = MOOD_IDLE_MIN_MS + Math.random() * Math.max(0, MOOD_IDLE_MAX_MS - MOOD_IDLE_MIN_MS);
     moodState.idleTimer = setTimeout(function () {
       moodState.idleTimer = null;
       if (prefersReducedMotion() || !isDocumentVisibleNow()) { return; }
+      if (isIdleVideoRunning()) { return; }
       if (computeMood() !== 'idle') { return; }
       moodState.idleFlash = Math.random() < 0.5 ? 'thinking' : 'talking';
       refreshMood();
@@ -1018,6 +1123,91 @@
         scheduleIdleMotion();
       }, hold);
     }, delay);
+  }
+
+  /* ───────────────────────── v1.6.5 🎬 진짜 움직이는 무한 루프 영상 (meeting-idle.mp4) ─────────────────────────
+   * 대기(idle) 중에는 6초 무한 루프 H.264 영상(#roomIdleVideo)이 meeting.jpg 위에서 계속 재생돼요.
+   * - thinking/talking 오버레이(#roomImgThinking/#roomImgTalking)는 영상보다 위(z-index 2 > 1)라
+   *   AI가 고민/말하기 상태가 되면 기존 0.35s 크로스페이드가 영상 위에 부드럽게 겹쳐요.
+   * - prefers-reduced-motion: reduce → 영상 display:none + pause() → 정지 meeting.jpg만 표시.
+   * - 탭/앱이 백그라운드(visibilitychange) → pause() → 돌아오면 play().catch(()=>{}) 재개.
+   * - 로드/재생 실패(error 이벤트·play() 거부) → 조용히 영상 숨김 → 정지 meeting.jpg 폴백(에러 표시 금지).
+   * - 영상이 실제로 재생 중이면 랜덤 정지 이미지 idle 깜짝 전환(scheduleIdleMotion)을 끄고,
+   *   AI 응답 시 thinking/talking 전환은 그대로 동작해요. */
+  var idleVideoState = { failed: false, playing: false };
+
+  function getIdleVideoEl() {
+    return $('roomIdleVideo');
+  }
+
+  /* 영상이 실제로 재생 중인지 (재생 시작 전·실패·reduced-motion이면 false → 정지 이미지 아이들 모션 유지) */
+  function isIdleVideoRunning() {
+    var v = getIdleVideoEl();
+    if (!v) { return false; }
+    if (idleVideoState.failed) { return false; }
+    if (prefersReducedMotion()) { return false; }
+    return idleVideoState.playing === true;
+  }
+
+  function hideIdleVideoEl(v) {
+    if (!v) { return; }
+    idleVideoState.playing = false;
+    if (v.style && v.style.setProperty) { v.style.setProperty('display', 'none'); }
+    if (typeof v.pause === 'function') { try { v.pause(); } catch (e) { /* ignore */ } }
+  }
+
+  /* 영상 재생이 실제로 시작되면 → 대기 중 랜덤 정지 이미지 깜짝 전환 타이머를 꺼요. */
+  function markIdleVideoPlaying() {
+    idleVideoState.playing = true;
+    if (computeMood() === 'idle') {
+      stopIdleMotion();
+      refreshMood();
+    }
+  }
+
+  /* 비디오 표시/숨김·재생을 현재 환경(prefers-reduced-motion·탭 표시·상태)에 맞춰요. */
+  function syncIdleVideo() {
+    var v = getIdleVideoEl();
+    if (!v) { return; }
+    if (idleVideoState.failed || prefersReducedMotion()) {
+      hideIdleVideoEl(v);
+      return;
+    }
+    if (v.style && v.style.removeProperty) { v.style.removeProperty('display'); }
+    if (!isDocumentVisibleNow()) {
+      /* 탭/앱 백그라운드 → 일시정지로 배터리 절약 */
+      idleVideoState.playing = false;
+      if (typeof v.pause === 'function') { try { v.pause(); } catch (e) { /* ignore */ } }
+      return;
+    }
+    if (typeof v.play === 'function') {
+      try {
+        var p = v.play();
+        if (p && typeof p.then === 'function') {
+          p.then(function () { markIdleVideoPlaying(); }, function () {
+            /* 자동재생이 막히면 조용히 정지 이미지 폴백 */
+            idleVideoState.failed = true;
+            hideIdleVideoEl(v);
+          });
+        } else {
+          markIdleVideoPlaying();
+        }
+      } catch (e) { /* ignore */ }
+    }
+  }
+
+  /* 로드/재생 실패 → 조용히 meeting.jpg 정지 이미지로 폴백 (에러 표시 없음) */
+  function failIdleVideo() {
+    idleVideoState.failed = true;
+    hideIdleVideoEl(getIdleVideoEl());
+  }
+
+  function setupIdleVideo() {
+    var v = getIdleVideoEl();
+    if (!v) { return; }
+    v.addEventListener('error', failIdleVideo);
+    v.addEventListener('playing', function () { markIdleVideoPlaying(); });
+    syncIdleVideo();
   }
 
   /* 말하는 중 모션 상태 클래스('speaking')를 말풍선·이름표·발광 링에 한꺼번에 토글해요. */
@@ -2721,7 +2911,10 @@
    * v1.6.4: '📌 참고 관점' 블록은 내부 전달(각 AI 프롬프트·대화 맥락)에만 쓰고, 화면 말풍선에는
    * 팀장의 도입 한 줄(brief)만 보여줘요(비어 있으면 빈 말풍선 대신 스킵).
    * JSON 파싱 실패·네트워크 오류면 null을 돌려주고 기존 일반 채팅 파이프라인으로 안전 폴백해요. */
-  var LEADER_DISPATCH_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 산삼님의 말씀에 팀원 AI들이 각자 자연스럽게 대답하도록, 짧은 분위기 한 마디와 가벼운 관점 힌트만 건네는 시간이에요. 팀원에게 숙제나 세부 지시(\'~를 2~3개 제시하고 ~를 정리하세요\')를 절대 내리지 마세요. 팀원들은 시키는 대로만 하지 않고 본인 생각과 개성대로 말해요. 답변은 다른 설명이나 인사 없이 JSON 객체 하나만 출력하세요. 형식: {"brief": "산삼님 말씀을 팀원들에게 짧게 전달하는 자연스러운 한 마디(1문장, 예: 이 주제는 각자 다른 각도에서 얘기해 보죠.)", "tasks": {"gpt": "20자 내외의 짧은 관점·키워드 힌트", "claude": "20자 내외의 짧은 관점·키워드 힌트", "gemini": "20자 내외의 짧은 관점·키워드 힌트"}}. brief는 자연스러운 짧은 한 마디(1문장)로, tasks의 각 값은 20자 내외의 짧은 관점/키워드 힌트만 쓰세요(예: "전체 구조와 우선순위", "놓치기 쉬운 위험·반론", "새 아이디어와 사용자 체감"). 가벼운 인사, 잡담, 짧은 감정 표현, 단순 확인처럼 역할을 나눌 필요가 없는 말이면 {"skip": true} 만 반환하세요. tasks에는 아래 "지시 대상 팀원"에 있는 AI의 id만 키로 넣으세요. [팀장] 같은 이름 접두어나 코드 펜스(```) 없이 JSON만 출력하세요.';
+  var LEADER_DISPATCH_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 산삼님의 말씀에 팀원 AI들이 각자 자연스럽게 대답하도록, 짧은 분위기 한 마디와 가벼운 관점 힌트만 건네는 시간이에요. 팀원에게 숙제나 세부 지시(\'~를 2~3개 제시하고 ~를 정리하세요\')를 절대 내리지 마세요. 팀원들은 시키는 대로만 하지 않고 본인 생각과 개성대로 말해요. ' +
+    /* v1.6.5: 자기 지칭(유체이탈) 방지 — 팀장이 스스로를 제3자처럼 "팀장 없는 틈에" 식으로 말하지 않게 해요. */
+    '당신 자신이 바로 팀장입니다. 스스로를 제3자처럼 \'팀장 없는 틈에\' 식으로 말하지 마세요. ' +
+    '답변은 다른 설명이나 인사 없이 JSON 객체 하나만 출력하세요. 형식: {"brief": "산삼님 말씀을 팀원들에게 짧게 전달하는 자연스러운 한 마디(1문장, 예: 이 주제는 각자 다른 각도에서 얘기해 보죠.)", "tasks": {"gpt": "20자 내외의 짧은 관점·키워드 힌트", "claude": "20자 내외의 짧은 관점·키워드 힌트", "gemini": "20자 내외의 짧은 관점·키워드 힌트"}}. brief는 자연스러운 짧은 한 마디(1문장)로, tasks의 각 값은 20자 내외의 짧은 관점/키워드 힌트만 쓰세요(예: "전체 구조와 우선순위", "놓치기 쉬운 위험·반론", "새 아이디어와 사용자 체감"). 가벼운 인사, 잡담, 짧은 감정 표현, 단순 확인처럼 역할을 나눌 필요가 없는 말이면 {"skip": true} 만 반환하세요. tasks에는 아래 "지시 대상 팀원"에 있는 AI의 id만 키로 넣으세요. [팀장] 같은 이름 접두어나 코드 펜스(```) 없이 JSON만 출력하세요.';
 
   function buildLeaderDispatchMessages(userMsg, targets) {
     var lines = [];
@@ -3540,6 +3733,9 @@
     /* v1.6.2 🧭 스마트 멘션 라우터 토글 (기본 ON) */
     var routerToggleEl = $('settingsSmartRouterEnabled');
     if (routerToggleEl) { routerToggleEl.checked = state.settings.smartRouterEnabled !== false; }
+    /* v1.6.5 🔤 글자 크기 3단계 (작게/보통/크게) */
+    var msgFontSelEl = $('settingsMsgFontSize');
+    if (msgFontSelEl) { msgFontSelEl.value = getMsgFontSize(); }
     $('keyStatus').hidden = true;
     $('keyStatus').textContent = '';
     $('keyStatus').className = 'key-status';
@@ -3595,6 +3791,10 @@
     /* v1.6.2 🧭 스마트 멘션 라우터: 체크박스 상태 저장 (기본 ON) */
     var routerToggleEl = $('settingsSmartRouterEnabled');
     state.settings.smartRouterEnabled = routerToggleEl ? routerToggleEl.checked === true : true;
+    /* v1.6.5 🔤 글자 크기: 선택값 저장 + 화면에 바로 적용 (작게/보통/크게) */
+    var msgFontSelEl = $('settingsMsgFontSize');
+    state.settings.msgFontSize = normalizeMsgFontSize(msgFontSelEl ? msgFontSelEl.value : getMsgFontSize());
+    applyMsgFontSize(state.settings.msgFontSize);
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -3684,6 +3884,13 @@
     if (briefTextEl) {
       briefTextEl.addEventListener('input', updateBriefCount);
     }
+    /* v1.6.5 🔤 글자 크기: 고르는 즉시 화면에 미리보기로 반영 (저장은 '저장' 버튼을 눌러야 localStorage에 남아요) */
+    var msgFontSelEl = $('settingsMsgFontSize');
+    if (msgFontSelEl) {
+      msgFontSelEl.addEventListener('change', function () {
+        applyMsgFontSize(msgFontSelEl.value);
+      });
+    }
     var btnClearBrief = $('btnClearBrief');
     if (btnClearBrief) {
       btnClearBrief.addEventListener('click', function () {
@@ -3747,6 +3954,7 @@
           // 마지막에 열린 모달만 닫기
           closeModal('confirmModal');
         } else {
+          if (id === 'settingsModal') { applyMsgFontSize(getMsgFontSize()); }  /* v1.6.5 미리보기 취소 → 저장값으로 복구 */
           closeModal(id);
         }
       });
@@ -3755,7 +3963,10 @@
     // backdrop 클릭으로 닫기
     ['settingsModal', 'confirmModal'].forEach(function (id) {
       $(id).addEventListener('click', function (e) {
-        if (e.target === $(id)) { $(id).hidden = true; }
+        if (e.target === $(id)) {
+          if (id === 'settingsModal') { applyMsgFontSize(getMsgFontSize()); }  /* v1.6.5 미리보기 취소 → 저장값으로 복구 */
+          $(id).hidden = true;
+        }
       });
     });
 
@@ -3794,7 +4005,10 @@
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') { return; }
       if (!$('confirmModal').hidden) { $('confirmModal').hidden = true; return; }
-      if (!$('settingsModal').hidden) { $('settingsModal').hidden = true; }
+      if (!$('settingsModal').hidden) {
+        applyMsgFontSize(getMsgFontSize());  /* v1.6.5 미리보기 취소 → 저장값으로 복구 */
+        $('settingsModal').hidden = true;
+      }
     });
   }
 
@@ -3830,6 +4044,8 @@
     state.ui = loadUi();
     state.messages = loadMessages();
     if (state.messages.length) { saveMessages(); }
+    /* v1.6.5 🔤 저장된 글자 크기를 화면에 바로 적용 (새로고침·재실행 후에도 유지) */
+    applyMsgFontSize(getMsgFontSize());
 
     buildAiChips();
     fillDatalists();
@@ -3843,10 +4059,13 @@
 
     setScene();
     setRoomMood('idle');
+    setupIdleVideo();
     scheduleIdleMotion();
     document.addEventListener('visibilitychange', function () {
       if (isDocumentVisibleNow()) { scheduleIdleMotion(); }
       else { stopIdleMotion(); }
+      /* v1.6.5 🎬 백그라운드에선 영상 일시정지, 돌아오면 재개 */
+      syncIdleVideo();
     });
     setExpanded(state.ui.expanded, true);
     updateChips();
@@ -3880,6 +4099,9 @@
     window.__AI_OFFICE_TEST__.stripNamePrefix = stripNamePrefix;
     window.__AI_OFFICE_TEST__.detectMentionedCharacters = detectMentionedCharacters;
     window.__AI_OFFICE_TEST__.needsSmartRouter = needsSmartRouter;
+    window.__AI_OFFICE_TEST__.getSoloResponderAfterLastUser = getSoloResponderAfterLastUser;
+    window.__AI_OFFICE_TEST__.SMART_ROUTER_SECOND_PERSON_RE = SMART_ROUTER_SECOND_PERSON_RE;
+    window.__AI_OFFICE_TEST__.SMART_ROUTER_SYSTEM_PROMPT = SMART_ROUTER_SYSTEM_PROMPT;
     window.__AI_OFFICE_TEST__.resolveRoutingWithHybrid = resolveRoutingWithHybrid;
     window.__AI_OFFICE_TEST__.parseRouterTargets = parseRouterTargets;
     window.__AI_OFFICE_TEST__.isSmartRouterEnabled = isSmartRouterEnabled;
@@ -3920,6 +4142,10 @@
     window.__AI_OFFICE_TEST__.getGlobalTone = getGlobalTone;
     window.__AI_OFFICE_TEST__.getCharTone = getCharTone;
     window.__AI_OFFICE_TEST__.getToneForCharacter = getToneForCharacter;
+    window.__AI_OFFICE_TEST__.normalizeMsgFontSize = normalizeMsgFontSize;
+    window.__AI_OFFICE_TEST__.msgFontSizePx = msgFontSizePx;
+    window.__AI_OFFICE_TEST__.getMsgFontSize = getMsgFontSize;
+    window.__AI_OFFICE_TEST__.applyMsgFontSize = applyMsgFontSize;
     window.__AI_OFFICE_TEST__.getSharedBriefBlock = getSharedBriefBlock;
     window.__AI_OFFICE_TEST__.isSharedBriefActive = isSharedBriefActive;
     window.__AI_OFFICE_TEST__.updateSharedBriefBadge = updateSharedBriefBadge;
@@ -3943,6 +4169,10 @@
     window.__AI_OFFICE_TEST__.noteStreamingDelta = noteStreamingDelta;
     window.__AI_OFFICE_TEST__.scheduleIdleMotion = scheduleIdleMotion;
     window.__AI_OFFICE_TEST__.stopIdleMotion = stopIdleMotion;
+    window.__AI_OFFICE_TEST__.syncIdleVideo = syncIdleVideo;
+    window.__AI_OFFICE_TEST__.setupIdleVideo = setupIdleVideo;
+    window.__AI_OFFICE_TEST__.isIdleVideoRunning = isIdleVideoRunning;
+    window.__AI_OFFICE_TEST__.idleVideoState = idleVideoState;
     window.__AI_OFFICE_TEST__.prefersReducedMotion = prefersReducedMotion;
     window.__AI_OFFICE_TEST__.MOOD_HOLD_MS = MOOD_HOLD_MS;
     window.__AI_OFFICE_TEST__.keyboardState = keyboardState;

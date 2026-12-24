@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.6.4',
+    version: '1.6.5',
     /* v1.6.2 🧭 스마트 멘션 라우터(하이브리드) — 애매한 멘션만 초경량 모델에 물어봐요.
      * enabled: 기본 ON(설정의 '스마트 멘션 라우터' 토글로 끌 수 있어요).
      * timeoutMs: 라우터가 이보다 느리면 즉시 1단계 규칙 결과로 폴백(채팅이 절대 멈추지 않아요). */
@@ -87,6 +87,14 @@
      * 전체 = 편한 반말(casual), 지피티·클로드·제미나이 = 편한 반말(casual), 팀장 = 친근한 존댓말(polite).
      * 기존 사용자가 localStorage에 저장해 둔 말투 값은 그대로 유지돼요. */
     defaultGlobalTone: 'casual',
+    /* v1.6.5 🔤 글자 크기 3단계 — ⚙️ 설정 > 글자 크기(작게 13.5px / 보통 15px / 크게 16.5px).
+     * 선택값은 settings.msgFontSize에 저장되고, 채팅 말풍선 본문 CSS 변수 --msg-font-size로 바로 반영돼요. */
+    msgFontSizes: [
+      { key: 'small', label: '작게', size: '13.5px' },
+      { key: 'normal', label: '보통', size: '15px', isDefault: true },
+      { key: 'large', label: '크게', size: '16.5px' }
+    ],
+    defaultMsgFontSize: 'normal',
     defaultCharTone: 'follow',
     defaultCharTones: { gpt: 'casual', claude: 'casual', gemini: 'casual', leader: 'polite' },
     tonePresets: [
@@ -329,6 +337,8 @@
         key: 'meeting',
         label: '원탁 회의실',
         image: 'assets/scenes/meeting.jpg',
+        /* v1.6.5 🎬 대기(idle) 중 무한 루프 영상 — thinking/talking 오버레이 아래에서 계속 재생돼요. */
+        idleVideo: 'assets/scenes/meeting-idle.mp4',
         caption: '원탁 회의실',
         plates: false,
         /* v1.6.0 표정/포즈 3종 — 같은 좌표로 픽셀 정렬된 아트워크(1100x619).
