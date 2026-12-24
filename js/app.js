@@ -1,4 +1,4 @@
-/* Roundtable — 3대 AI 원탁 회의실 (js/app.js)
+/* Roundtable — AI 원탁 회의실 (js/app.js)
  * - OpenRouter API를 브라우저에서 직접 호출 (키는 localStorage에만 저장)
  * - 지피티 / 클로드 / 제미나이 응답: 기본은 순차(릴레이·매번 랜덤 순서) — 직전 AI 답변까지
  *   컨텍스트에 새로 넣어 이어받게 함. 설정에서 병렬(동시)로 전환 가능
@@ -64,6 +64,81 @@
     MENTION_ALIAS_RE_CACHE[key] = re;
     return re;
   }
+  /* v1.6.0: 팀장(솔라/leader)은 실제 호격·호출일 때만 멘션으로 인정해요.
+   * "너희들 팀장 말하는거 보여?", "팀장이 좀 멍청하다 그치"처럼 3인칭 주어·목적어·수식어로
+   * 쓰인 말은 'leader' 멘션에서 제외해 3명(AI 전체)에게 묻는 일반 채팅으로 보내요.
+   * 인정: @팀장, 팀장아, 팀장님, 팀장씨, 팀장, / 팀장! / 팀장? / 팀장:, 문장 맨 끝의 팀장,
+   *       팀장이랑·팀장하고·팀장랑(다른 AI와 함께 호출), 문장 앞쪽 호출 "팀장 뭐해"·"팀장 불러줘"
+   * 제외: 팀장이/팀장은/팀장도/팀장의/팀장을, 팀장 말하는…, 팀장 보고…, "너희들/얘들아/다들"과
+   *       함께 3인칭으로 가리키는 맨몸 팀장 */
+  var LEADER_GROUP_CONTEXT_RE = /(너희들|얘들아|다들|걔들|쟤들)/;
+  var LEADER_THIRD_PERSON_WORDS = ['보고', '말하는', '말한', '말을', '말이', '얘기', '이야기', '답변', '응답', '발언', '메시지', '총괄', '요약', '모델', '역할', '자리', '쪽', '처럼', '같은', '이란', '라는'];
+  var LEADER_THIRD_PERSON_ATTACHED = ['이', '은', '도', '의', '을', '가', '는', '를', '란', '게', '건', '걸'];
+  var LEADER_CALL_ATTACHED = ['아', '야', '님', '씨'];
+  var LEADER_WITH_ATTACHED = ['이랑', '하고', '랑', '와', '과', '한테', '에게', '께'];
+  function isMentionWordChar(ch) {
+    return !!ch && /[A-Za-z0-9_가-힣]/.test(ch);
+  }
+  function isLeaderDirectCall(after, atPrefixed, groupContext) {
+    if (atPrefixed) { return true; }
+    if (!after) { return true; }  /* 문장 맨 끝의 팀장 */
+    var first = after.charAt(0);
+    /* 결합 조사(이랑·하고·랑·와·과·한테·에게·께) — "팀장이랑 제미니" 같은 동반 호출 */
+    for (var w = 0; w < LEADER_WITH_ATTACHED.length; w++) {
+      var withWord = LEADER_WITH_ATTACHED[w];
+      if (after.indexOf(withWord) === 0) {
+        var rest = after.charAt(withWord.length);
+        if (rest === '' || !isMentionWordChar(rest) || /^[아야님씨]/.test(rest)) { return true; }
+        if (withWord !== '이랑' && withWord !== '하고') { return true; }
+      }
+    }
+    /* 바로 붙은 호격: 팀장아 · 팀장님 · 팀장씨 · 솔라야 */
+    if (LEADER_CALL_ATTACHED.indexOf(first) !== -1) { return true; }
+    /* 바로 붙은 3인칭 조사: 팀장이 · 팀장은 · 팀장도 · 팀장의 · 팀장을 … */
+    if (LEADER_THIRD_PERSON_ATTACHED.indexOf(first) !== -1) { return false; }
+    /* 구두점/공백이 붙은 경우 */
+    if (/^[\s,.;:!?~…)\]}"']/.test(after)) {
+      var trimmed = after.replace(/^[\s,.;:!?~…)\]}"']+/, '');
+      if (!trimmed) { return true; }  /* "뭐해 팀장" · "팀장" */
+      if (!/^\s/.test(after)) { return true; }  /* "팀장,·팀장!·팀장?·팀장:" — 구두점이 바로 붙은 호칭 */
+      if (groupContext) { return false; }  /* "너희들/얘들아/다들 … 팀장 …" 3인칭 지칭 */
+      var nextWord = trimmed.split(/\s+/)[0] || '';
+      for (var t = 0; t < LEADER_THIRD_PERSON_WORDS.length; t++) {
+        if (nextWord.indexOf(LEADER_THIRD_PERSON_WORDS[t]) === 0) { return false; }
+      }
+      return true;
+    }
+    return false;
+  }
+  function findLeaderCallIndex(text) {
+    var aliases = (CONFIG.mentionAliases && CONFIG.mentionAliases.leader) || [];
+    var s = String(text == null ? '' : text);
+    var groupContext = LEADER_GROUP_CONTEXT_RE.test(s);
+    var best = -1;
+    for (var a = 0; a < aliases.length; a++) {
+      var alias = trimStr(aliases[a]);
+      if (!alias) { continue; }
+      var isLatin = /^[a-z0-9]+$/i.test(alias);
+      var hay = isLatin ? s.toLowerCase() : s;
+      var needle = isLatin ? alias.toLowerCase() : alias;
+      var from = 0;
+      while (true) {
+        var idx = hay.indexOf(needle, from);
+        if (idx === -1) { break; }
+        from = idx + 1;
+        var prev = idx > 0 ? hay.charAt(idx - 1) : '';
+        var endIdx = idx + needle.length;
+        var nextChar = hay.charAt(endIdx);
+        /* 단어 중간(부팀장, leaderboard)은 제외 */
+        if (isMentionWordChar(prev)) { continue; }
+        if (isLatin && /[a-z0-9_]/.test(nextChar || '')) { continue; }
+        if (!isLeaderDirectCall(hay.slice(endIdx), prev === '@', groupContext)) { continue; }
+        if (best === -1 || idx < best) { best = idx; }
+        break;
+      }
+    }
+    return best;
+  }
   function detectMentionedCharacters(text) {
     var s = String(text == null ? '' : text);
     var out = [];
@@ -73,6 +148,11 @@
     Object.keys(aliases).forEach(function (id) {
       if (!CONFIG.characters[id]) { return; }
       var list = aliases[id] || [];
+      if (id === 'leader') {
+        var leaderIdx = findLeaderCallIndex(s);
+        if (leaderIdx !== -1) { found.push({ id: id, index: leaderIdx }); }
+        return;
+      }
       var best = -1;
       for (var i = 0; i < list.length; i++) {
         var alias = trimStr(list[i]);
@@ -599,6 +679,130 @@
     updateRoomOverlayState();
   }
 
+  /* ───────────────────────── v1.6.0 표정/포즈 실시간 전환 ─────────────────────────
+   * 원탁 그림 3종(idle/thinking/talking)을 같은 좌표로 겹쳐 두고 #room[data-mood]로 크로스페이드해요.
+   * - thinking: AI가 응답을 기다리는 중(••• / setThinking(..., true) 활성, 아직 스트리밍 글자 없음)
+   * - talking : 실제 답변 글자가 스트리밍 중이거나, 답변이 막 끝난 직후 MOOD_HOLD_MS(2.5초) 동안
+   * - idle    : 대기 상태. prefers-reduced-motion이 아니면 8~14초마다 2~3초씩 잠깐 thinking/talking으로
+   *             바꿨다가 idle로 돌아오는 아이들 모션을 보여 줘요.
+   * 키보드가 열려 원탁이 접혀 있어도 상태 전환은 그대로 동작하고, 닫히면 현재 표정이 바로 보여요. */
+  var MOOD_VALUES = ['idle', 'thinking', 'talking'];
+  var MOOD_CFG = CONFIG.moods || {};
+  var MOOD_HOLD_MS = typeof MOOD_CFG.holdMs === 'number' ? MOOD_CFG.holdMs : 2500;
+  var MOOD_IDLE_MIN_MS = typeof MOOD_CFG.idleMinMs === 'number' ? MOOD_CFG.idleMinMs : 8000;
+  var MOOD_IDLE_MAX_MS = typeof MOOD_CFG.idleMaxMs === 'number' ? MOOD_CFG.idleMaxMs : 14000;
+  var MOOD_IDLE_HOLD_MIN_MS = typeof MOOD_CFG.idleHoldMinMs === 'number' ? MOOD_CFG.idleHoldMinMs : 2000;
+  var MOOD_IDLE_HOLD_MAX_MS = typeof MOOD_CFG.idleHoldMaxMs === 'number' ? MOOD_CFG.idleHoldMaxMs : 3000;
+
+  var moodState = {
+    current: 'idle',
+    streaming: false,      /* 지금 스트리밍 글자가 들어오는 중 */
+    holding: false,        /* 방금 답변이 끝나 talking을 잠시 유지하는 중 */
+    idleFlash: '',         /* 아이들 모션으로 잠깐 보여 주는 표정 */
+    holdTimer: null,
+    idleTimer: null,
+    idleReturnTimer: null
+  };
+
+  function prefersReducedMotion() {
+    try {
+      return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (e) { return false; }
+  }
+
+  /* 백그라운드 탭·화면 꺼짐 상태에서는 아이들 모션 타이머를 돌리지 않아요. */
+  function isDocumentVisibleNow() {
+    if (typeof document.hidden === 'boolean') { return !document.hidden; }
+    return document.visibilityState === 'visible';
+  }
+
+  function setRoomMood(mood) {
+    var next = MOOD_VALUES.indexOf(mood) === -1 ? 'idle' : mood;
+    moodState.current = next;
+    var room = $('room');
+    if (room) { room.setAttribute('data-mood', next); }
+    var app = $('app');
+    if (app) { app.setAttribute('data-mood', next); }
+    return next;
+  }
+
+  /* 지금 상태에서 보여 줘야 할 기본 표정 (아이들 모션 제외). */
+  function computeMood() {
+    if (moodState.streaming) { return 'talking'; }
+    if (Object.keys(state.thinking || {}).length > 0) { return 'thinking'; }
+    if (moodState.holding) { return 'talking'; }
+    return 'idle';
+  }
+
+  function refreshMood() {
+    var base = computeMood();
+    /* thinking/talking이 실제로 일어나면 잠깐의 아이들 모션은 방해되지 않게 정리해요. */
+    if (base !== 'idle' && moodState.idleFlash) {
+      moodState.idleFlash = '';
+      if (moodState.idleReturnTimer) { clearTimeout(moodState.idleReturnTimer); moodState.idleReturnTimer = null; }
+    }
+    var shown = base;
+    if (base === 'idle' && moodState.idleFlash) { shown = moodState.idleFlash; }
+    setRoomMood(shown);
+    return shown;
+  }
+
+  function clearMoodHold() {
+    moodState.holding = false;
+    if (moodState.holdTimer) { clearTimeout(moodState.holdTimer); moodState.holdTimer = null; }
+  }
+
+  /* 답변이 끝난 직후 MOOD_HOLD_MS 동안 talking(신남) 유지 → 지나면 idle 복귀 */
+  function startMoodHold() {
+    clearMoodHold();
+    moodState.holding = true;
+    moodState.holdTimer = setTimeout(function () {
+      moodState.holdTimer = null;
+      moodState.holding = false;
+      refreshMood();
+      scheduleIdleMotion();
+    }, MOOD_HOLD_MS);
+    refreshMood();
+  }
+
+  /* 스트리밍 글자가 실제로 도착한 순간 → talking */
+  function noteStreamingDelta() {
+    moodState.streaming = true;
+    clearMoodHold();
+    stopIdleMotion();
+    refreshMood();
+  }
+
+  function stopIdleMotion() {
+    if (moodState.idleTimer) { clearTimeout(moodState.idleTimer); moodState.idleTimer = null; }
+    if (moodState.idleReturnTimer) { clearTimeout(moodState.idleReturnTimer); moodState.idleReturnTimer = null; }
+    moodState.idleFlash = '';
+  }
+
+  /* 대기 중 아이들 모션: 8~14초마다 2~3초 동안 thinking 또는 talking으로 슬쩍 바꿨다가 idle 복귀.
+   * prefers-reduced-motion: reduce이거나 화면이 보이지 않으면 아예 예약하지 않아요. */
+  function scheduleIdleMotion() {
+    stopIdleMotion();
+    if (prefersReducedMotion()) { return; }
+    if (!isDocumentVisibleNow()) { return; }
+    if (computeMood() !== 'idle') { return; }
+    var delay = MOOD_IDLE_MIN_MS + Math.random() * Math.max(0, MOOD_IDLE_MAX_MS - MOOD_IDLE_MIN_MS);
+    moodState.idleTimer = setTimeout(function () {
+      moodState.idleTimer = null;
+      if (prefersReducedMotion() || !isDocumentVisibleNow()) { return; }
+      if (computeMood() !== 'idle') { return; }
+      moodState.idleFlash = Math.random() < 0.5 ? 'thinking' : 'talking';
+      refreshMood();
+      var hold = MOOD_IDLE_HOLD_MIN_MS + Math.random() * Math.max(0, MOOD_IDLE_HOLD_MAX_MS - MOOD_IDLE_HOLD_MIN_MS);
+      moodState.idleReturnTimer = setTimeout(function () {
+        moodState.idleReturnTimer = null;
+        moodState.idleFlash = '';
+        refreshMood();
+        scheduleIdleMotion();
+      }, hold);
+    }, delay);
+  }
+
   /* 말하는 중 모션 상태 클래스('speaking')를 말풍선·이름표·발광 링에 한꺼번에 토글해요. */
   function applySpeakingState(id, on) {
     var speaking = !!on;
@@ -627,7 +831,27 @@
   }
 
   function setThinking(id, on) {
-    if (on) { state.thinking[id] = true; } else { delete state.thinking[id]; }
+    if (on) {
+      state.thinking[id] = true;
+      /* 응답 대기 시작 → 아이들 모션을 멈추고 고민 중(thinking) 표정으로 */
+      stopIdleMotion();
+      refreshMood();
+    } else {
+      delete state.thinking[id];
+      if (Object.keys(state.thinking || {}).length === 0) {
+        /* 마지막으로 기다리던 AI가 끝났을 때 — 실제 답변이 있었으면 talking을 잠시 유지해요. */
+        if (moodState.streaming) {
+          moodState.streaming = false;
+          startMoodHold();
+        } else {
+          clearMoodHold();
+          refreshMood();
+          scheduleIdleMotion();
+        }
+      } else {
+        refreshMood();
+      }
+    }
     if (id === 'leader') { return; }
     applySpeakingState(id, on);
   }
@@ -835,6 +1059,99 @@
     ['touchstart', 'touchmove', 'touchend'].forEach(function (t) {
       bar.addEventListener(t, function (e) { e.stopPropagation(); }, { passive: true });
     });
+  }
+
+  /* ───────────────────────── v1.6.0 모바일 키보드 감지 ─────────────────────────
+   * 모바일 폭(<=768px)에서 #input에 포커스가 가거나 visualViewport 높이가 급감(키보드)하면
+   * #app/body에 .keyboard-open을 붙여 css에서 원탁 그림을 부드럽게 접어요.
+   * - blur 직후에는 KEYBOARD_BLUR_DELAY_MS(150ms)만큼 기다렸다가 제거해요. 그래야 전송·⚔️ 토론 버튼을
+   *   누르는 순간 화면이 확 튀어 클릭 미스가 나지 않아요.
+   * - visualViewport가 원래 높이로 돌아오고 blur 유예도 지나면 .keyboard-open을 제거해요.
+   * - state.ui.expanded / .drawer-expanded 클래스는 건드리지 않아요. 키보드가 닫히면 원래 드로어 상태 그대로예요. */
+  var KEYBOARD_BLUR_DELAY_MS = 150;
+  var KEYBOARD_VV_RATIO = 0.78;   /* visualViewport.height < innerHeight * 0.78 이면 키보드 열림으로 판단 */
+  var keyboardState = {
+    open: false,
+    inputFocused: false,
+    blurTimer: null
+  };
+
+  function isMobileKeyboardLayout() {
+    try {
+      if (typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches) { return true; }
+    } catch (e) { /* ignore */ }
+    if (typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth <= 768) { return true; }
+    return false;
+  }
+
+  function visualViewportHeight() {
+    var vv = window.visualViewport;
+    if (!vv || typeof vv.height !== 'number' || !isFinite(vv.height) || vv.height <= 0) { return 0; }
+    return vv.height;
+  }
+
+  function isVisualViewportShrunk() {
+    var vh = visualViewportHeight();
+    var inner = (typeof window.innerHeight === 'number' && window.innerHeight > 0) ? window.innerHeight : 0;
+    if (!vh || !inner) { return false; }
+    return vh < inner * KEYBOARD_VV_RATIO;
+  }
+
+  function shouldKeyboardOpenNow() {
+    if (isVisualViewportShrunk()) { return true; }
+    if (keyboardState.blurTimer) { return keyboardState.open; }  /* blur 유예(150ms) 동안은 유지 */
+    return keyboardState.inputFocused && isMobileKeyboardLayout();
+  }
+
+  function applyKeyboardOpen(on) {
+    var next = !!on;
+    keyboardState.open = next;
+    var app = $('app');
+    if (app) { app.classList.toggle('keyboard-open', next); }
+    if (document.body) { document.body.classList.toggle('keyboard-open', next); }
+    try {
+      var rootStyle = document.documentElement && document.documentElement.style;
+      if (rootStyle) {
+        if (next) {
+          var vh = visualViewportHeight();
+          if (vh > 0) { rootStyle.setProperty('--kb-vh', vh + 'px'); }
+        } else if (typeof rootStyle.removeProperty === 'function') {
+          rootStyle.removeProperty('--kb-vh');
+        }
+      }
+    } catch (e) { /* ignore */ }
+    if (next && state.autoScroll) { scrollChatToBottom(true); }
+  }
+
+  function syncKeyboardState() {
+    applyKeyboardOpen(shouldKeyboardOpenNow());
+    return keyboardState.open;
+  }
+
+  function setupKeyboardHandling() {
+    var input = $('input');
+    if (!input) { return; }
+    input.addEventListener('focus', function () {
+      if (keyboardState.blurTimer) { clearTimeout(keyboardState.blurTimer); keyboardState.blurTimer = null; }
+      keyboardState.inputFocused = true;
+      syncKeyboardState();
+    });
+    input.addEventListener('blur', function () {
+      keyboardState.inputFocused = false;
+      if (keyboardState.blurTimer) { clearTimeout(keyboardState.blurTimer); }
+      /* 전송·⚔️ 토론 버튼을 누르는 사이 화면이 튀지 않게 150ms 기다렸다가 닫아요. */
+      keyboardState.blurTimer = setTimeout(function () {
+        keyboardState.blurTimer = null;
+        syncKeyboardState();
+      }, KEYBOARD_BLUR_DELAY_MS);
+    });
+    function onViewportChange() { syncKeyboardState(); }
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      window.visualViewport.addEventListener('resize', onViewportChange);
+      window.visualViewport.addEventListener('scroll', onViewportChange);
+    }
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('orientationchange', function () { setTimeout(onViewportChange, 120); });
   }
 
   /* ───────────────────────── chat rendering ───────────────────────── */
@@ -1501,6 +1818,7 @@
             content = content.map(function (p) { return (p && typeof p.text === 'string') ? p.text : ''; }).join('');
           }
           content = finalizeCompletion(content, finishReason);
+          noteStreamingDelta();
           if (opts.onDelta) { opts.onDelta(content, content); }
           return content;
         });
@@ -1545,6 +1863,7 @@
         }
         if (piece) {
           full += piece;
+          noteStreamingDelta();
           if (opts.onDelta) { opts.onDelta(piece, full); }
         }
       }
@@ -3118,11 +3437,20 @@
   }
 
   function preloadScenes() {
+    var seen = {};
+    var current = $('roomImg') ? $('roomImg').getAttribute('src') : '';
+    function preload(src) {
+      if (!src || seen[src] || src === current) { return; }
+      seen[src] = true;
+      var im = new Image();
+      im.src = src;
+    }
     Object.keys(CONFIG.scenes).forEach(function (key) {
       var sc = CONFIG.scenes[key];
-      if (sc.image === $('roomImg').getAttribute('src')) { return; }
-      var im = new Image();
-      im.src = sc.image;
+      preload(sc.image);
+      if (sc.moods) {
+        Object.keys(sc.moods).forEach(function (m) { preload(sc.moods[m]); });
+      }
     });
   }
 
@@ -3147,10 +3475,17 @@
     setupComposer();
     setupChipScrolling();
     setupDrawer();
+    setupKeyboardHandling();
     setupSettings();
     setupModalsAndMisc();
 
     setScene();
+    setRoomMood('idle');
+    scheduleIdleMotion();
+    document.addEventListener('visibilitychange', function () {
+      if (isDocumentVisibleNow()) { scheduleIdleMotion(); }
+      else { stopIdleMotion(); }
+    });
     setExpanded(state.ui.expanded, true);
     updateChips();
     updateKeyDot();
@@ -3223,6 +3558,22 @@
     window.__AI_OFFICE_TEST__.runLeaderDispatch = runLeaderDispatch;
     window.__AI_OFFICE_TEST__.LEADER_DISPATCH_SYSTEM_PROMPT = LEADER_DISPATCH_SYSTEM_PROMPT;
     window.__AI_OFFICE_TEST__.formatLeaderDispatchMessage = formatLeaderDispatchMessage;
+    /* v1.6.0: 표정/포즈 실시간 전환 + 모바일 키보드 자동 접기 테스트 훅 */
+    window.__AI_OFFICE_TEST__.moodState = moodState;
+    window.__AI_OFFICE_TEST__.setRoomMood = setRoomMood;
+    window.__AI_OFFICE_TEST__.computeMood = computeMood;
+    window.__AI_OFFICE_TEST__.refreshMood = refreshMood;
+    window.__AI_OFFICE_TEST__.noteStreamingDelta = noteStreamingDelta;
+    window.__AI_OFFICE_TEST__.scheduleIdleMotion = scheduleIdleMotion;
+    window.__AI_OFFICE_TEST__.stopIdleMotion = stopIdleMotion;
+    window.__AI_OFFICE_TEST__.prefersReducedMotion = prefersReducedMotion;
+    window.__AI_OFFICE_TEST__.MOOD_HOLD_MS = MOOD_HOLD_MS;
+    window.__AI_OFFICE_TEST__.keyboardState = keyboardState;
+    window.__AI_OFFICE_TEST__.syncKeyboardState = syncKeyboardState;
+    window.__AI_OFFICE_TEST__.applyKeyboardOpen = applyKeyboardOpen;
+    window.__AI_OFFICE_TEST__.isMobileKeyboardLayout = isMobileKeyboardLayout;
+    window.__AI_OFFICE_TEST__.isVisualViewportShrunk = isVisualViewportShrunk;
+    window.__AI_OFFICE_TEST__.KEYBOARD_BLUR_DELAY_MS = KEYBOARD_BLUR_DELAY_MS;
   }
 
   if (document.readyState === 'loading') {

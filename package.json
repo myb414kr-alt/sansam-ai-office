@@ -1,8 +1,8 @@
 {
   "name": "roundtable",
-  "version": "1.5.2",
+  "version": "1.6.0",
   "private": true,
-  "description": "Roundtable — 3대 AI 원탁 회의실 (GPT · Claude · Gemini) PWA + Capacitor Android",
+  "description": "Roundtable — AI 원탁 회의실 (GPT · Claude · Gemini) PWA + Capacitor Android",
   "scripts": {
     "serve": "python3 -m http.server 5173",
     "build:web": "node scripts/build-capacitor-web.mjs",

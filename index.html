@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
-  <meta name="description" content="Roundtable — 지피티·클로드·제미나이가 원탁에 둘러앉아 답하고 서로 토론하는 3대 AI 회의실">
+  <meta name="description" content="Roundtable — 지피티·클로드·제미나이가 원탁에 둘러앉아 답하고 서로 토론하는 AI 회의실">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Roundtable">
-  <title>Roundtable — 3대 AI 원탁 회의실</title>
+  <title>Roundtable</title>
 
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" sizes="64x64" href="assets/icons/favicon-64.png">
@@ -23,7 +23,6 @@
         <span class="brand-logo" aria-hidden="true">⭕</span>
         <div class="brand-text">
           <h1>Roundtable</h1>
-          <p>3대 AI 원탁 회의실</p>
         </div>
       </div>
 
@@ -35,8 +34,11 @@
     </header>
 
     <main class="main">
-      <section class="room" id="room" aria-label="Roundtable 원탁 회의실">
-        <img id="roomImg" class="room-img" src="assets/scenes/meeting.jpg" alt="Roundtable 원탁 회의실 — 미니어처 3D 사무실의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 노트북을 펼쳐 앉아 있어요." draggable="false">
+      <!-- v1.6.0 표정/포즈 3종(같은 좌표로 픽셀 정렬된 아트워크) — data-mood(idle/thinking/talking)에 따라 opacity 크로스페이드로 전환 -->
+      <section class="room" id="room" data-mood="idle" aria-label="Roundtable 원탁 회의실">
+        <img id="roomImg" class="room-img room-img-idle" src="assets/scenes/meeting.jpg" alt="Roundtable 원탁 회의실 — 미니어처 3D 사무실의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 노트북을 펼쳐 앉아 있어요." draggable="false">
+        <img id="roomImgThinking" class="room-img room-mood room-mood-thinking" src="assets/scenes/meeting-thinking.jpg" alt="" aria-hidden="true" draggable="false">
+        <img id="roomImgTalking" class="room-img room-mood room-mood-talking" src="assets/scenes/meeting-talking.jpg" alt="" aria-hidden="true" draggable="false">
         <div class="room-overlay" id="roomOverlay">
           <div class="room-tip" id="roomTip">💡 아래 칩으로 부를 AI를 골라요</div>
         </div>
@@ -223,8 +225,6 @@
             <button type="button" id="btnResetModels" class="ghost-btn">모델 기본값으로</button>
           </div>
         </section>
-
-        <p class="credit-note">가이드 출처: @ssaengcho · 3대 AI 단톡방</p>
       </div>
       <div class="modal-foot">
         <button type="button" class="ghost-btn" data-close="settingsModal">취소</button>

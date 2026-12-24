@@ -56,11 +56,11 @@
     leader: [
       { id: 'mistralai/mistral-nemo', tier: '초저가', price: '$0.029/$0.030' },
       { id: 'deepseek/deepseek-v4.1-flash-1214', tier: '초가성비', price: '$0.020/$0.100' },
-      { id: 'upstage/solar-mini-4-5', tier: '가성비', note: '한국어 특화 · 기본값', price: '$0.030/$0.120' },
+      { id: 'upstage/solar-mini-4-5', tier: '가성비', note: '한국어 특화', price: '$0.030/$0.120' },
       { id: 'qwen/qwen3.7-flash', tier: '가성비', price: '$0.030/$0.130' },
       { id: 'meta-llama/llama-3.1-8b-instruct', tier: '경량', price: '$0.050/$0.080' },
       { id: 'z-ai/glm-5.3-flash', tier: '경량+', price: '$0.075/$0.250' },
-      { id: 'deepseek/deepseek-v4-flash', tier: '표준', price: '$0.090/$0.180' },
+      { id: 'deepseek/deepseek-v4-flash', tier: '표준', note: '기본값', price: '$0.090/$0.180' },
       { id: 'upstage/solar-pro4', tier: '표준+', note: '한국어 특화', price: '$0.150/$0.600' },
       { id: 'meta-llama/llama-4-maverick', tier: '중상급', price: '$0.350/$1.000' },
       { id: 'moonshotai/kimi-k2.5', tier: '상급', price: '$0.600/$3.000' },
@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.5.2',
+    version: '1.6.0',
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */
@@ -103,6 +103,14 @@
      * 선택값은 localStorage(ai-office.ui.v1.debateRounds)에 저장돼요. */
     debateRoundOptions: [1, 3, 5, 10, 15],
     defaultDebateRounds: 3,
+    /* v1.6.0 표정/포즈 실시간 전환 타이밍 — 원탁 그림 3종(idle/thinking/talking) 크로스페이드 */
+    moods: {
+      holdMs: 2500,        /* 답변이 끝난 직후 talking(신남) 유지 시간 */
+      idleMinMs: 8000,     /* 대기 중 아이들 모션 최소 간격 */
+      idleMaxMs: 14000,    /* 대기 중 아이들 모션 최대 간격 */
+      idleHoldMinMs: 2000, /* 아이들 모션으로 잠깐 바뀌는 최소 시간 */
+      idleHoldMaxMs: 3000  /* 아이들 모션으로 잠깐 바뀌는 최대 시간 */
+    },
     /* 원탁 회의실 하나로 고정 (방 전환 없음) */
     defaultScene: 'meeting',
     maxTokens: 2400,
@@ -182,7 +190,7 @@
         avatar: 'assets/avatars/leader.jpg',
         accent: '#3c414a',
         tint: '#3a3f48',
-        defaultModel: 'upstage/solar-mini-4-5',
+        defaultModel: 'deepseek/deepseek-v4-flash',
         presets: [],
         systemPrompt: '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지피티·클로드·제미나이의 답변을 꼼꼼히 읽고, 공통점을 묶어 결론을 짧고 분명하게 정리해요. 반드시 한국어로, 1~2문장(한 줄 결론)으로 핵심만 말해요. "결론:" 같은 접두어나 [팀장] 같은 이름 접두어 없이 바로 결론만 말하고, 필요하면 다음 행동 하나만 덧붙여요.'
       }
@@ -205,7 +213,7 @@
       gpt: 'openai/gpt-6-luna',
       claude: 'anthropic/claude-haiku-5.5',
       gemini: 'google/gemini-2.5-flash-lite',
-      leader: 'upstage/solar-mini-4-5',
+      leader: 'deepseek/deepseek-v4-flash',
       image: 'google/gemini-nano-banana-2.1'
     },
     imageModelPresets: [
@@ -304,6 +312,13 @@
         image: 'assets/scenes/meeting.jpg',
         caption: '원탁 회의실',
         plates: false,
+        /* v1.6.0 표정/포즈 3종 — 같은 좌표로 픽셀 정렬된 아트워크(1100x619).
+         * idle=기본(커피·노트북·쿠키), thinking=고민 중, talking=신나게 말하기 */
+        moods: {
+          idle: 'assets/scenes/meeting.jpg',
+          thinking: 'assets/scenes/meeting-thinking.jpg',
+          talking: 'assets/scenes/meeting-talking.jpg'
+        },
         anchors: {
           gpt: {
             bubble: [29.6, 32.2],

@@ -1,7 +1,7 @@
 {
-  "name": "Roundtable — 3대 AI 원탁 회의실",
+  "name": "Roundtable",
   "short_name": "Roundtable",
-  "description": "지피티·클로드·제미나이가 원탁에 둘러앉아 답하고 서로 토론하는 3대 AI 회의실",
+  "description": "지피티·클로드·제미나이가 원탁에 둘러앉아 답하고 서로 토론하는 AI 회의실",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./index.html",
