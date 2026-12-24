@@ -929,7 +929,7 @@
         kChip.className = 'model-chip kind-chip';
         kChip.textContent = msg.kind === 'debate'
           ? (msg.debateRole ? '토론 · ' + msg.debateRole : '토론')
-          : (msg.kind === 'summary' ? '총괄' : (msg.kind === 'dispatch' ? '지시' : '이미지'));
+          : (msg.kind === 'summary' ? '총괄' : (msg.kind === 'dispatch' ? '힌트' : '이미지'));
         head.appendChild(kChip);
       }
     }
@@ -1764,7 +1764,8 @@
    * - 멘션이 없는 일반 채팅(mentioned.length === 0) — "제미니야"·"팀장아" 같은 멘션 호출은 건너뛰고 기존 라우팅으로 직행
    * - 이번 턴 대상 AI가 2명 이상(targets.length >= 2) — 1명만 켜져 있으면 기존 1:1 답변
    * - 토론(1/3/5/10/15회 선택형)은 이 파이프라인을 타지 않음(별도 runDebate 경로)
-   * - 팀장을 직접 부른 턴은 handleSend에서 runLeaderMentionPipeline으로 빠지므로 여기 오지 않음 */
+   * - 팀장을 직접 부른 턴은 handleSend에서 runLeaderMentionPipeline으로 빠지므로 여기 오지 않음
+   * v1.5.2: 가벼운 인사·초단문 잡담(isSmallTalkMessage)은 여기서 걸러 0원 fast-path로 바로 3명 답변만 해요. */
   function isLeaderDelegateTurn(selectedIds, userMsg) {
     if (!state.settings || state.settings.leaderDelegateEnabled !== true) { return false; }
     if (!selectedIds || selectedIds.length < 2) { return false; }
@@ -1774,18 +1775,60 @@
     return true;
   }
 
+  /* v1.5.2: 가벼운 인사·리액션·초단문 잡담 감지.
+   * 공백·구두점·이모지를 걷어낸 실질 글자로 판단해요.
+   * - 짧은 인사·리액션·감탄사 목록에 있으면 true
+   * - ㅋㅋㅋ / ㅎㅎ / ㅇㅇ 같은 웃음·추임새만 있으면 true
+   * - 실질 글자 4자 이하의 짧은 잡담이면 true (단, '봐줘·고쳐줘·추천' 같은 요청 단어가 있으면 false)
+   * 이 경우 팀장 dispatch(LLM 호출)·자동 총괄을 건너뛰는 0원 fast-path로 3명이 바로 자연스럽게 답해요. */
+  var SMALL_TALK_PHRASES = [
+    '안녕', '안녕하세요', '안녕하십니까', '하이', '헬로', '헬로우', '반가워', '반가워요', '반갑습니다',
+    '잘있었어', '잘있어', '잘지냈어', '잘지내', '뭐해', '뭐해요', '뭐하니', '뭐하고있어',
+    'ㅋㅋ', 'ㅎㅎ', 'ㅇㅇ', '응', '응응', '네', '네네', '넵', '예', '고마워', '고마워요', '고맙습니다',
+    '감사', '감사해요', '감사합니다', '굿', '굿굿', '잘자', '잘자요', '좋은아침', '좋은아침이에요',
+    '안녕히주무세요', '좋은밤', '왔어', '왔어요', '수고', '수고했어', '수고해', '오케이', '오키', 'ㅇㅋ',
+    '최고', '대박', '좋아', '좋아요', '멋져', '멋져요'
+  ];
+
+  function isSmallTalkMessage(text) {
+    var raw = String(text == null ? '' : text);
+    var compact = raw.replace(/[^가-힣ㄱ-ㅎㅏ-ㅣa-zA-Z0-9]/g, '').toLowerCase();
+    if (!compact) {
+      var trimmed = raw.trim();
+      return trimmed.length > 0 && trimmed.length <= 4;
+    }
+    if (/^[ㅋㅎㅇ]+$/.test(compact)) { return true; }
+    if (SMALL_TALK_PHRASES.indexOf(compact) !== -1) { return true; }
+    /* 같은 인사말 반복("안녕안녕", "하이하이")도 잡담으로 봐요. */
+    if (compact.length >= 2 && compact.length <= 8 && compact.length % 2 === 0) {
+      var half = compact.slice(0, compact.length / 2);
+      if (half === compact.slice(compact.length / 2) && SMALL_TALK_PHRASES.indexOf(half) !== -1) { return true; }
+    }
+    if (compact.length <= 4) {
+      if (/줘|봐|고쳐|알려|추천|정리|만들|찾아|검색|분석|비교|도와|보여|설명|작성|수정/.test(compact)) { return false; }
+      return true;
+    }
+    return false;
+  }
+
   async function runChatPipeline(selectedIds, userMsg) {
     state.busy = true;
     updateBusyUI();
     var results = {};
     try {
-      /* v1.5.1 👑 팀장 지휘 모드: 1단계 팀장 배정(dispatch) → 2단계 팀원 답변(■ 팀장 지시) → 3단계 팀장 최종 보고(summary).
+      /* v1.5.1 👑 팀장 지휘 모드: 1단계 팀장 배정(dispatch) → 2단계 팀원 답변(■ 팀장 제안 관점) → 3단계 팀장 최종 보고(summary).
+       * v1.5.2: 가벼운 인사·초단문 잡담(isSmallTalkMessage)이면 팀장 배정·자동 총괄을 모두 건너뛰고 3명이 바로 자연스럽게 답해요(0원 fast-path).
+       * v1.5.2: 팀장이 {"skip": true}를 돌려주면 지시 말풍선 없이 팀원 답변만 진행하고 총괄도 생략해요.
        * 배정 실패(JSON 파싱 실패·네트워크 오류) 시에는 dispatch 없이 기존 일반 채팅 파이프라인으로 조용히 폴백해요. */
+      var delegateTurn = isLeaderDelegateTurn(selectedIds, userMsg);
+      var smallTalk = delegateTurn && isSmallTalkMessage(userMsg && userMsg.text);
       var dispatch = null;
+      var dispatchSkipped = false;
       var leaderTasks = null;
-      if (isLeaderDelegateTurn(selectedIds, userMsg)) {
+      if (delegateTurn && !smallTalk) {
         dispatch = await runLeaderDispatch(userMsg, selectedIds);
-        if (dispatch && dispatch.tasks) { leaderTasks = dispatch.tasks; }
+        if (dispatch && dispatch.skip) { dispatchSkipped = true; }
+        else if (dispatch && dispatch.tasks) { leaderTasks = dispatch.tasks; }
       }
       await runCharactersChat(selectedIds, results, leaderTasks);
       var okIds = selectedIds.filter(function (id) {
@@ -1794,9 +1837,11 @@
       /* v1.4.5: 자동 팀장 총괄은 이번 턴에 2명 이상 답변했을 때만 실행해요.
        * 1명만 답변한 턴(1명 멘션 호출, AI 토글이 1명만 ON)에는 불필요한 총괄을 붙이지 않아요.
        * v1.5.1: 지휘 모드가 실제로 발동한 턴(dispatch 성공)에는 팀장 토글이 OFF여도
-       * okIds가 2명 이상이면 팀장 최종 보고를 실행해요(지휘 모드 설정을 따름). */
+       * okIds가 2명 이상이면 팀장 최종 보고를 실행해요(지휘 모드 설정을 따름).
+       * v1.5.2: 가벼운 인사·잡담이거나 팀장이 {"skip": true}를 돌려준 턴에는 자동 총괄도 생략해요. */
       var shouldSummarize = false;
-      if (leaderTasks) { shouldSummarize = okIds.length >= 2; }
+      if (smallTalk || dispatchSkipped) { shouldSummarize = false; }
+      else if (leaderTasks) { shouldSummarize = okIds.length >= 2; }
       else if (state.ui.leader) { shouldSummarize = okIds.length >= 2; }
       if (shouldSummarize) {
         var answers = okIds.map(function (id) { return { speaker: id, text: results[id].text }; });
@@ -1809,7 +1854,8 @@
   }
 
   /* v1.4.4: 선택된 AI들을 순차(릴레이) 또는 병렬로 호출해요(팀장 총괄은 호출하지 않아요).
-   * v1.5.1: leaderTasks가 있으면 각 AI의 이번 턴 프롬프트에 '■ 팀장 지시'를 넣어 배정된 관점에 집중하게 해요. */
+   * v1.5.1: leaderTasks가 있으면 각 AI의 이번 턴 프롬프트에 '■ 팀장 제안 관점 (참고용)'을 넣어요.
+   * v1.5.2: 숙제처럼 시키지 않고 출발점으로만 참고하게 부드러운 문구로 바꿨어요. */
   async function runCharactersChat(selectedIds, results, leaderTasks) {
       if (getReplyMode() === 'parallel') {
         await Promise.all(selectedIds.map(function (id) {
@@ -1845,11 +1891,12 @@
   async function runOneCharacterChat(id, results, leaderTask) {
     var model = state.settings.models[id];
     var apiMessages = buildContextMessages(id);
-    /* v1.5.1 팀장 지휘 모드: 배정받은 관점이 있으면 이번 턴 프롬프트에 '■ 팀장 지시'로 넣어요. */
+    /* v1.5.2: 배정받은 관점은 '■ 팀장 제안 관점 (참고용)'으로 부드럽게 전달해요.
+     * 숙제처럼 시키는 대로 나열하지 말고, 본인 생각과 개성대로 자연스럽게 대답하게 해요. */
     var taskLine = trimStr(leaderTask || '');
     if (taskLine) {
-      pushApiMessage(apiMessages, 'user', '■ 팀장 지시: ' + taskLine +
-        '\n이번 턴에는 팀장이 배정한 위 관점에 집중해서 답하고, 다른 AI가 맡은 관점과 같은 말을 반복하지 말아 주세요.');
+      pushApiMessage(apiMessages, 'user', '■ 팀장 제안 관점 (참고용): ' + taskLine +
+        '\n- 이 관점은 출발점일 뿐이에요. 시키는 대로 나열하지 말고 본인 생각과 개성대로 자연스럽게 대답하세요.');
     }
     setThinking(id, true);
     var msg = null;
@@ -2091,12 +2138,14 @@
 
   /* ───────────────────────── v1.5.1 👑 팀장 지휘 모드 (dispatch) ─────────────────────────
    * 멘션 없는 일반 채팅에서 대상 AI가 2명 이상이고 지휘 모드가 ON이면,
-   * 1) 팀장이 먼저 사용자 말씀을 역할별로 쪼개 JSON으로 배정하고(brief + tasks),
-   * 2) 채팅창에 '지시' 말풍선(speaker: 'leader', kind: 'dispatch')을 남기고,
-   * 3) 각 AI에게 '■ 팀장 지시'로 자기 관점을 넣어 답하게 한 뒤,
+   * 1) 팀장이 먼저 사용자 말씀에 대한 짧은 한 마디(brief)와 가벼운 관점 힌트(tasks)를 JSON으로 건네고,
+   * 2) 채팅창에 '힌트' 말풍선(speaker: 'leader', kind: 'dispatch')을 남기고,
+   * 3) 각 AI에게 '■ 팀장 제안 관점 (참고용)'을 넣어 참고만 하게 한 뒤,
    * 4) 답변이 2명 이상 모이면 팀장이 최종 보고(runLeaderSummary)를 해요.
+   * v1.5.2: 가벼운 인사·잡담은 0원 fast-path(isSmallTalkMessage)로 건너뛰고, 팀장이 {"skip": true}를
+   * 돌려주면 지시 말풍선·총괄 없이 팀원 답변만 진행해요.
    * JSON 파싱 실패·네트워크 오류면 null을 돌려주고 기존 일반 채팅 파이프라인으로 안전 폴백해요. */
-  var LEADER_DISPATCH_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 사용자의 말씀을 팀원 AI들에게 역할별로 나눠 지시하는 "지휘" 시간이에요. 사용자의 요청을 가장 잘 풀기 위해, 지금 답할 팀원 각자에게 서로 겹치지 않는 구체적인 관점·질문을 하나씩 배정해요. 답변은 다른 설명이나 인사 없이 JSON 객체 하나만 출력하세요. 형식: {"brief": "산삼님 말씀을 팀원들에게 짧게 전달하는 한 줄", "tasks": {"gpt": "지피티에게 맡길 구체적 질문·관점", "claude": "클로드에게 맡길 구체적 질문·관점", "gemini": "제미나이에게 맡길 구체적 질문·관점"}}. tasks에는 아래 "지시 대상 팀원"에 있는 AI의 id만 키로 넣고, 각 값은 한국어 1~2문장으로 구체적으로 쓰세요. [팀장] 같은 이름 접두어나 코드 펜스(```) 없이 JSON만 출력하세요.';
+  var LEADER_DISPATCH_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 산삼님의 말씀에 팀원 AI들이 각자 자연스럽게 대답하도록, 짧은 분위기 한 마디와 가벼운 관점 힌트만 건네는 시간이에요. 팀원에게 숙제나 세부 지시(\'~를 2~3개 제시하고 ~를 정리하세요\')를 절대 내리지 마세요. 팀원들은 시키는 대로만 하지 않고 본인 생각과 개성대로 말해요. 답변은 다른 설명이나 인사 없이 JSON 객체 하나만 출력하세요. 형식: {"brief": "산삼님 말씀을 팀원들에게 짧게 전달하는 자연스러운 한 마디(1문장, 예: 이 주제는 각자 다른 각도에서 얘기해 보죠.)", "tasks": {"gpt": "20자 내외의 짧은 관점·키워드 힌트", "claude": "20자 내외의 짧은 관점·키워드 힌트", "gemini": "20자 내외의 짧은 관점·키워드 힌트"}}. brief는 자연스러운 짧은 한 마디(1문장)로, tasks의 각 값은 20자 내외의 짧은 관점/키워드 힌트만 쓰세요(예: "전체 구조와 우선순위", "놓치기 쉬운 위험·반론", "새 아이디어와 사용자 체감"). 가벼운 인사, 잡담, 짧은 감정 표현, 단순 확인처럼 역할을 나눌 필요가 없는 말이면 {"skip": true} 만 반환하세요. tasks에는 아래 "지시 대상 팀원"에 있는 AI의 id만 키로 넣으세요. [팀장] 같은 이름 접두어나 코드 펜스(```) 없이 JSON만 출력하세요.';
 
   function buildLeaderDispatchMessages(userMsg, targets) {
     var lines = [];
@@ -2126,7 +2175,7 @@
       return '- ' + id + ' (' + (ch ? ch.name : id) + ')';
     });
     lines.push('■ 지시 대상 팀원 (이번 턴에 답할 AI, 이 id들만 tasks 키로 사용):\n' + targetLines.join('\n'));
-    lines.push('■ 출력: 다음 생략 없이 JSON 객체 하나만:\n{"brief": "...", "tasks": {' +
+    lines.push('■ 출력: 역할을 나눌 필요가 없으면 {"skip": true}만, 아니면 다음 생략 없이 JSON 객체 하나만:\n{"brief": "...", "tasks": {' +
       targets.map(function (id) { return '"' + id + '": "..."'; }).join(', ') + '}}');
     return [
       { role: 'system', content: buildSystemPrompt('leader', LEADER_DISPATCH_SYSTEM_PROMPT) },
@@ -2134,7 +2183,8 @@
     ];
   }
 
-  /* 모델이 돌려준 텍스트에서 JSON 객체를 추출·검증해요. 코드 펜스나 앞뒤 설명이 있어도 { ... } 부분을 파싱해요. */
+  /* 모델이 돌려준 텍스트에서 JSON 객체를 추출·검증해요. 코드 펜스나 앞뒤 설명이 있어도 { ... } 부분을 파싱해요.
+   * v1.5.2: {"skip": true}이면 { skip: true, brief: '', tasks: {} }를 돌려줘요. */
   function parseLeaderDispatch(raw) {
     var s = String(raw == null ? '' : raw).trim();
     if (!s) { return null; }
@@ -2145,6 +2195,7 @@
     var data = null;
     try { data = JSON.parse(s.slice(start, end + 1)); } catch (e) { return null; }
     if (!data || typeof data !== 'object') { return null; }
+    if (data.skip === true) { return { skip: true, brief: '', tasks: {} }; }
     var brief = stripNamePrefix(trimStr(data.brief == null ? '' : String(data.brief))).trim();
     var rawTasks = (data.tasks && typeof data.tasks === 'object' && !Array.isArray(data.tasks)) ? data.tasks : null;
     if (!brief || !rawTasks) { return null; }
@@ -2162,13 +2213,14 @@
     });
     if (taskLines.length) {
       lines.push('');
-      lines.push('📌 팀원별 지시');
+      lines.push('📌 참고 관점');
       lines.push(taskLines.join('\n'));
     }
     return lines.join('\n');
   }
 
-  /* 1단계 · 팀장 배정. 성공 시 { brief, tasks, message }를, 실패(파싱 불가·네트워크 오류) 시 null을 돌려줘요. */
+  /* 1단계 · 팀장 배정. 성공 시 { brief, tasks, message }를, 가벼운 잡담으로 건너뛰면 { skip: true }를,
+   * 실패(파싱 불가·네트워크 오류) 시 null을 돌려줘요. */
   async function runLeaderDispatch(userMsg, targets) {
     var model = state.settings.models.leader;
     var apiMessages = buildLeaderDispatchMessages(userMsg, targets);
@@ -2181,6 +2233,7 @@
       });
       var parsed = parseLeaderDispatch(raw);
       if (!parsed) { return null; }
+      if (parsed.skip) { return { skip: true }; }
       var tasks = {};
       var any = false;
       targets.forEach(function (id) {
@@ -3164,6 +3217,7 @@
     window.__AI_OFFICE_TEST__.updateSharedBriefBadge = updateSharedBriefBadge;
     window.__AI_OFFICE_TEST__.updateBriefCount = updateBriefCount;
     window.__AI_OFFICE_TEST__.isLeaderDelegateTurn = isLeaderDelegateTurn;
+    window.__AI_OFFICE_TEST__.isSmallTalkMessage = isSmallTalkMessage;
     window.__AI_OFFICE_TEST__.parseLeaderDispatch = parseLeaderDispatch;
     window.__AI_OFFICE_TEST__.buildLeaderDispatchMessages = buildLeaderDispatchMessages;
     window.__AI_OFFICE_TEST__.runLeaderDispatch = runLeaderDispatch;
