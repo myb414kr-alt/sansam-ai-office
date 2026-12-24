@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.6.2',
+    version: '1.6.3',
     /* v1.6.2 🧭 스마트 멘션 라우터(하이브리드) — 애매한 멘션만 초경량 모델에 물어봐요.
      * enabled: 기본 ON(설정의 '스마트 멘션 라우터' 토글로 끌 수 있어요).
      * timeoutMs: 라우터가 이보다 느리면 즉시 1단계 규칙 결과로 폴백(채팅이 절대 멈추지 않아요). */
@@ -83,11 +83,15 @@
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */
-    defaultGlobalTone: 'polite',
+    /* v1.6.3 확정 기본 말투 — 최초 실행(저장값 없음)·기본값 리셋 시:
+     * 전체 = 편한 반말(casual), 지피티·클로드·제미나이 = 편한 반말(casual), 팀장 = 친근한 존댓말(polite).
+     * 기존 사용자가 localStorage에 저장해 둔 말투 값은 그대로 유지돼요. */
+    defaultGlobalTone: 'casual',
     defaultCharTone: 'follow',
+    defaultCharTones: { gpt: 'casual', claude: 'casual', gemini: 'casual', leader: 'polite' },
     tonePresets: [
-      { key: 'polite', label: '친근한 존댓말', isDefault: true, instruction: '항상 자연스럽고 친근한 존댓말(해요체)로 답해요.' },
-      { key: 'casual', label: '편한 반말 (친구 모드)', instruction: '오랜 친구처럼 편한 반말로 솔직하게 티키타카해요.' },
+      { key: 'polite', label: '친근한 존댓말', instruction: '항상 자연스럽고 친근한 존댓말(해요체)로 답해요.' },
+      { key: 'casual', label: '편한 반말 (친구 모드)', isDefault: true, instruction: '오랜 친구처럼 편한 반말로 솔직하게 티키타카해요.' },
       { key: 'sharp', label: '시크·직설 (팩폭)', instruction: '군더더기 없이 핵심만, 돌려 말하지 않는 냉정한 직구 말투로 답해요. (인신공격·욕설은 하지 않아요.)' },
       { key: 'cute', label: '귀엽고 발랄 (먼작귀 감성)', instruction: '몽글몽글하고 짧은 감탄사와 귀여운 어조로 귀엽고 밝게 말해요.' },
       { key: 'logical', label: '논리·진지 (전문가 토론)', instruction: '근거·구조·반론 중심의 차분하고 정돈된 토론체로 답해요.' },
@@ -123,7 +127,9 @@
     /* 원탁 회의실 하나로 고정 (방 전환 없음) */
     defaultScene: 'meeting',
     maxTokens: 2400,
-    leaderMaxTokens: 1200,
+    /* v1.6.3: 팀장(DeepSeek V4 Flash) 토큰 한도 상향 — 마지막 라운드 완성본 총괄·지휘 JSON이
+     * 추론 토큰에 잠식당해 빈 응답이 되지 않도록 1200 → 2400으로 넉넉히 잡아요. */
+    leaderMaxTokens: 2400,
     /* v1.4.6: 최근 300건 대화 저장 — 15라운드 무제한 토론(라운드당 시스템 1 + 발언 3 + 팀장 총괄 1 = 5건, 총 ~75건)이
      * 1라운드부터 끝까지 온전히 남아요. 300건이면 15라운드 풀 토론 4회분까지 보존할 수 있어요. */
     maxMessages: 300,

@@ -321,6 +321,8 @@
       messages: buildSmartRouterMessages(text, activeIds),
       max_tokens: rcfg.maxTokens || 40,
       temperature: 0,
+      /* v1.6.3: 추론 토큰이 본문 content 한도(40)를 잠식하지 않게 추론 출력 제외 */
+      reasoning: { exclude: true },
       stream: false
     };
     var requestPromise = fetch(CONFIG.openRouter.chatUrl, {
@@ -416,8 +418,8 @@
       models: Object.assign({}, CONFIG.defaultModels),
       replyMode: CONFIG.defaultReplyMode === 'parallel' ? 'parallel' : 'sequential',
       debateStyle: CONFIG.defaultDebateStyle === 'roles' ? 'roles' : 'free',
-      globalTone: CONFIG.defaultGlobalTone || 'polite',
-      charTones: { gpt: CONFIG.defaultCharTone || 'follow', claude: CONFIG.defaultCharTone || 'follow', gemini: CONFIG.defaultCharTone || 'follow', leader: CONFIG.defaultCharTone || 'follow' },
+      globalTone: CONFIG.defaultGlobalTone || 'casual',
+      charTones: { gpt: defaultToneForKey('gpt'), claude: defaultToneForKey('claude'), gemini: defaultToneForKey('gemini'), leader: defaultToneForKey('leader') },
       /* v1.5.0 공통 배경지식 — 기본 OFF, 빈 텍스트. 켜고 내용을 넣은 두 조건이 모두 맞을 때만
        * 모든 AI의 시스템 프롬프트에 붙어요. 글자수 자르기 없이 원문 그대로 저장해요. */
       sharedBriefEnabled: false,
@@ -438,8 +440,16 @@
       if (stored.replyMode === 'parallel' || stored.replyMode === 'sequential') { out.replyMode = stored.replyMode; }
       /* debateStyle이 없는 기존 저장 설정은 자동으로 자유 토론(기본)으로 동작해요. */
       if (stored.debateStyle === 'free' || stored.debateStyle === 'roles') { out.debateStyle = stored.debateStyle; }
-      /* v1.4.0 말투: 저장된 값이 없거나 알 수 없는 키면 기본값(polite / follow)으로 동작해요. */
-      if (typeof stored.globalTone === 'string' && isValidToneKey(stored.globalTone)) { out.globalTone = stored.globalTone; }
+      /* v1.6.3 말투: 저장된 말투 값이 전혀 없으면(최초 실행·레거시) 확정 기본값
+       * (전체·3인 = casual 편한 반말, 팀장 = polite 친근한 존댓말)을 써요.
+       * 기존 사용자가 말투를 하나라도 저장해 둔 경우엔 유효한 저장값을 그대로 유지하고,
+       * 저장 안 된 캐릭터 칸은 예전처럼 '전체 말투 따르기(follow)'로 둬요. */
+      var hasStoredTone = (typeof stored.globalTone === 'string')
+        || !!(stored.charTones && typeof stored.charTones === 'object');
+      if (hasStoredTone) {
+        out.charTones = { gpt: 'follow', claude: 'follow', gemini: 'follow', leader: 'follow' };
+        if (typeof stored.globalTone === 'string' && isValidToneKey(stored.globalTone)) { out.globalTone = stored.globalTone; }
+      }
       if (stored.charTones && typeof stored.charTones === 'object') {
         ['gpt', 'claude', 'gemini', 'leader'].forEach(function (k) {
           var v = stored.charTones[k];
@@ -471,9 +481,20 @@
     return !!tonePresetByKey(key);
   }
 
+  /* v1.6.3 말투 기본값: 전체는 defaultGlobalTone(casual), 캐릭터별은 defaultCharTones
+   * (gpt·claude·gemini = casual, leader = polite), 없으면 defaultCharTone(follow). */
+  function defaultToneForKey(charId) {
+    var map = CONFIG.defaultCharTones;
+    if (map && typeof map[charId] === 'string' && (map[charId] === 'follow' || isValidToneKey(map[charId]))) {
+      return map[charId];
+    }
+    var d = CONFIG.defaultCharTone || 'follow';
+    return (d === 'follow' || isValidToneKey(d)) ? d : 'follow';
+  }
+
   function getGlobalTone() {
     var g = state.settings && state.settings.globalTone;
-    return (typeof g === 'string' && isValidToneKey(g)) ? g : (CONFIG.defaultGlobalTone || 'polite');
+    return (typeof g === 'string' && isValidToneKey(g)) ? g : (CONFIG.defaultGlobalTone || 'casual');
   }
 
   function getCharTone(charId) {
@@ -513,7 +534,8 @@
     if (!preset) { preset = (CONFIG.tonePresets && CONFIG.tonePresets[0]) || { instruction: '' }; }
     var toneLine = '■ 말투 지시 (최우선): ' + preset.instruction +
       ' 위의 일반 안내보다 이 말투 지시를 우선해서 답변 전체를 이 말투로 써 주세요.' +
-      ' 어떤 말투를 골라도 답변 맨 앞에 [이름] 같은 대괄호 이름 접두어는 붙이지 마세요.';
+      ' 어떤 말투를 골라도 답변 맨 앞에 [이름] 같은 대괄호 이름 접두어는 붙이지 마세요.' +
+      ' 말투 지시, 문장 수, 접두어 규칙 같은 메타 지시사항을 답변에 절대 언급하거나 복창하지 말고 바로 본론만 말하세요.';
     var prompt = base ? (base + '\n\n' + toneLine) : toneLine;
     var briefBlock = getSharedBriefBlock();
     if (briefBlock) { prompt += '\n\n' + briefBlock; }
@@ -1979,6 +2001,9 @@
       messages: opts.messages,
       max_tokens: opts.maxTokens || CONFIG.maxTokens,
       temperature: 0.75,
+      /* v1.6.3: DeepSeek V4 Flash 등 추론 모델이 추론 토큰으로 content 한도를 잠식해
+       * 빈 응답이 되는 일을 막기 위해 추론 출력을 응답에서 제외해요(팀장 포함 모든 채팅·토론·총괄 요청). */
+      reasoning: { exclude: true },
       stream: true
     };
     var controller = new AbortController();
@@ -2514,7 +2539,7 @@
       var fullText = await streamChat({
         model: model,
         messages: apiMessages,
-        maxTokens: CONFIG.leaderMaxTokens || 1200,
+        maxTokens: CONFIG.leaderMaxTokens || 2400,
         onDelta: function (piece, full) {
           if (!msg) {
             msg = { id: uid(), role: 'assistant', speaker: 'leader', kind: 'chat', text: '', modelId: model, ts: Date.now() };
@@ -2585,33 +2610,45 @@
     }
   }
 
-  async function runLeaderSummary(opts) {
-    var model = state.settings.models.leader;
+  /* v1.6.3 팀장 총괄(summary) 메시지 빌더 — 토론 라운드 진행률·단계 지시를 함께 주입해요.
+   * 마지막 라운드(R === N)에는 짧은 한 줄 요약 대신 사용자가 요청한 최종 결과물을 완성본으로 정리해요. */
+  function buildLeaderSummaryMessages(opts) {
     var lines = [];
     if (opts.question) { lines.push('사용자 질문: ' + opts.question); }
-    opts.answers.forEach(function (a) {
+    (opts.answers || []).forEach(function (a) {
       var ch = CONFIG.characters[a.speaker];
       lines.push('[' + (ch ? ch.name : a.speaker) + '] ' + a.text);
     });
-    var instruction;
     /* v1.4.5: 팀장 총괄이 다른 AI를 깎아내리거나 자기 말만 따르라고 하지 않도록 객관 요약 원칙을 1줄 추가해요. */
     var objectiveRule = '답변을 객관적으로만 요약하고, 다른 AI를 무시하거나 \'팀장만 따르라\'고 하지 마세요.';
+    var instruction;
     if (opts.kind === 'debate') {
-      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. ' + objectiveRule + ' 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
+      var pacingBlock = buildDebatePacingBlock(opts.roundInfo);
+      if (isFinalDebateRound(opts.roundInfo)) {
+        instruction = '지금은 토론 마무리 시간이에요. 이번이 마지막 라운드입니다. 짧은 한 줄 요약 대신, 사용자가 요청한 최종 결과물(예: 기획안 핵심 구성·범위·단계·위험/보완점)을 깔끔하게 정리해 완성본으로 마무리하세요. ' + objectiveRule + ' 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 완성본만 말해 주세요.';
+      } else {
+        instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. ' + objectiveRule + ' 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
+      }
+      if (pacingBlock) { instruction = pacingBlock + '\n' + instruction; }
     } else {
       instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요. ' + objectiveRule + ' 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     }
-    var apiMessages = [
+    return [
       { role: 'system', content: buildSystemPrompt('leader') },
       { role: 'user', content: instruction + '\n\n' + lines.join('\n\n') }
     ];
+  }
+
+  async function runLeaderSummary(opts) {
+    var model = state.settings.models.leader;
+    var apiMessages = buildLeaderSummaryMessages(opts);
     var msg = null;
     setThinking('leader', true);
     try {
       var fullText = await streamChat({
         model: model,
         messages: apiMessages,
-        maxTokens: CONFIG.leaderMaxTokens || 1200,
+        maxTokens: CONFIG.leaderMaxTokens || 2400,
         onDelta: function (piece, full) {
           if (!msg) {
             msg = { id: uid(), role: 'assistant', speaker: 'leader', kind: 'summary', text: '', modelId: model, ts: Date.now() };
@@ -2756,7 +2793,7 @@
       var raw = await streamChat({
         model: model,
         messages: apiMessages,
-        maxTokens: CONFIG.leaderMaxTokens || 1200
+        maxTokens: CONFIG.leaderMaxTokens || 2400
       });
       var parsed = parseLeaderDispatch(raw);
       if (!parsed) { return null; }
@@ -2812,6 +2849,46 @@
     };
   }
 
+  /* ───────────────────────── v1.6.3 토론 라운드 페이싱 ─────────────────────────
+   * 모든 토론 발언자·팀장 호출에 현재 진행률 [토론 R/N라운드]과 단계별 지시를 넣어요.
+   * - 초반 (R/N <= 0.30, R < N): 아이디어 발산 · 방향 제안
+   * - 중반 (0.30 < R/N <= 0.80, R < N): 합의 반복 금지 + 구체 요소 하나 새로 보태기
+   * - 마무리 (R/N > 0.80 또는 마지막 1~2라운드, 특히 R === N): 새 쟁점 금지 + 최종 산출물로 수렴 */
+  function debateStageFor(round, total) {
+    var r = parseInt(round, 10);
+    var n = parseInt(total, 10);
+    if (!isFinite(r) || !isFinite(n) || n < 1 || r < 1) { return ''; }
+    if (r >= n) { return 'final'; }
+    if (r / n > 0.80 || r >= n - 1) { return 'closing'; }
+    if (r / n <= 0.30) { return 'early'; }
+    return 'mid';
+  }
+
+  function isFinalDebateRound(roundInfo) {
+    var r = roundInfo ? parseInt(roundInfo.round, 10) : NaN;
+    var n = roundInfo ? parseInt(roundInfo.total, 10) : NaN;
+    return isFinite(r) && isFinite(n) && n >= 1 && r >= n;
+  }
+
+  function buildDebatePacingBlock(roundInfo) {
+    var r = roundInfo ? parseInt(roundInfo.round, 10) : NaN;
+    var n = roundInfo ? parseInt(roundInfo.total, 10) : NaN;
+    if (!isFinite(r) || !isFinite(n) || n < 1 || r < 1) { return ''; }
+    if (r > n) { r = n; }
+    var stage = debateStageFor(r, n);
+    var head = '[토론 ' + r + '/' + n + '라운드]';
+    if (stage === 'final') {
+      return head + '\n■ 진행 단계 — 마무리(최종 라운드): 새 쟁점을 열지 말고 이제까지 합의를 바탕으로 사용자가 처음 요청한 최종 산출물(기획안·결론표·체크리스트 등)로 수렴해서 정리하세요. 이번이 마지막 라운드이므로 짧은 한 줄 요약에 그치지 말고 최종 산출물을 완성도 있게 마무리하세요.';
+    }
+    if (stage === 'closing') {
+      return head + '\n■ 진행 단계 — 마무리: 새 쟁점을 열지 말고 이제까지 합의를 바탕으로 사용자가 처음 요청한 최종 산출물(기획안·결론표·체크리스트 등)로 수렴해서 정리하세요. 이 단계에서는 새 아이디어를 더 얹기보다 합의된 내용을 최종 산출물 형태로 다듬어 정리하는 데 집중하세요.';
+    }
+    if (stage === 'early') {
+      return head + '\n■ 진행 단계 — 초반: 아이디어 발산 · 방향 제안에 집중하세요. 아직 결론을 서두르지 말고 다양한 관점과 선택지를 꺼내 주세요.';
+    }
+    return head + '\n■ 진행 단계 — 중반: 이전 라운드에 이미 합의된 얘기 반복 금지. 구체 요소(제목·흐름·수치·범위·예시·리스크 등) 최소 하나를 새로 보태 구체화.';
+  }
+
   /* 자유 토론(free) 모드 규칙 — 역할 배정 없이 자기 생각대로, 다만 앞 발언과 다른 시각·보완·반론을 하나씩 */
   function freeDebateRules() {
     return [
@@ -2824,9 +2901,8 @@
     ].join('\n');
   }
 
-  async function runOneDebateTurn(id, latest, lastUser, roundStatements, role) {
+  function buildDebateTurnMessages(id, latest, lastUser, roundStatements, role, roundInfo) {
     var ch = CONFIG.characters[id];
-    var model = state.settings.models[id];
     var isRoles = getDebateStyle() === 'roles';
     if (isRoles) { role = role || debateRoleFor(roundStatements ? roundStatements.length : 0, 3); }
     var roleShort = (isRoles && role) ? role.short : '';
@@ -2841,6 +2917,9 @@
     } else {
       parts.push('■ 토론 주제: 지금 대화에서 가장 최근에 다룬 주제 하나에만 집중하세요.');
     }
+    /* v1.6.3: 현재 진행률 [토론 R/N라운드] + 단계별(초반/중반/마무리) 지시 */
+    var pacingBlock = buildDebatePacingBlock(roundInfo);
+    if (pacingBlock) { parts.push(pacingBlock); }
     if (isRoles) {
       parts.push('■ 토론 규칙:\n- 반드시 하나의 주제(위 토론 주제)에만 집중하고 주제를 바꾸지 마세요.\n- 앞선 발언자의 주장은 이름을 불러 직접 반박하세요.\n- 말투는 시스템의 말투 지시를 따르고, 4~6문장 이내로 말하세요.\n- 답변 맨 앞에 [클로드] 같은 자기 이름 접두어를 붙이지 마세요.\n' + role.guide);
     } else {
@@ -2860,10 +2939,20 @@
       ? ('■ 당신(' + ch.name + ')의 차례 — "' + role.label + '" 역할로 발언해 주세요.')
       : ('■ 당신(' + ch.name + ')의 차례 — 자기 생각을 자연스럽게 말해 주세요.'));
 
-    var apiMessages = [
-      { role: 'system', content: buildSystemPrompt(id) },
-      { role: 'user', content: parts.join('\n\n') }
-    ];
+    return {
+      apiMessages: [
+        { role: 'system', content: buildSystemPrompt(id) },
+        { role: 'user', content: parts.join('\n\n') }
+      ],
+      roleShort: roleShort
+    };
+  }
+
+  async function runOneDebateTurn(id, latest, lastUser, roundStatements, role, roundInfo) {
+    var model = state.settings.models[id];
+    var built = buildDebateTurnMessages(id, latest, lastUser, roundStatements, role, roundInfo);
+    var apiMessages = built.apiMessages;
+    var roleShort = built.roleShort;
     setThinking(id, true);
     var msg = null;
     try {
@@ -2940,7 +3029,7 @@
   /* 토론 1라운드: 발화 순서는 랜덤.
    * - 자유 토론('free', 기본): 역할 배정 없이 '⚔️ 자유 토론 시작 · 발화 순서: ...'
    * - 찬반 역할('roles'): 순서대로 찬성·반대·중재 역할을 자동 배정 */
-  async function runDebateRound(selected, ctx, roundLabel) {
+  async function runDebateRound(selected, ctx, roundLabel, roundInfo) {
     var style = getDebateStyle();
     var order = shuffle(selected.slice());
     var sysText;
@@ -2961,7 +3050,7 @@
     for (var k = 0; k < order.length; k++) {
       var id = order[k];
       var role = style === 'roles' ? debateRoleFor(k, order.length) : null;
-      var res = await runOneDebateTurn(id, ctx.latest, ctx.lastUser, roundStatements, role);
+      var res = await runOneDebateTurn(id, ctx.latest, ctx.lastUser, roundStatements, role, roundInfo);
       if (res && res.ok && res.text) {
         roundStatements.push({ speaker: id, text: res.text });
       }
@@ -2975,7 +3064,8 @@
       await runLeaderSummary({
         question: ctx.lastUser && ctx.lastUser.text ? ctx.lastUser.text : '',
         answers: answers,
-        kind: 'debate'
+        kind: 'debate',
+        roundInfo: roundInfo
       });
     }
     return roundStatements;
@@ -3078,7 +3168,7 @@
       updateBusyUI();
       setAutoDebateUI();
       try {
-        await runDebateRound(selected, ctx, total > 1 ? ('토론 ' + ad.round + '/' + total + '라운드') : '');
+        await runDebateRound(selected, ctx, total > 1 ? ('토론 ' + ad.round + '/' + total + '라운드') : '', { round: ad.round, total: ad.total });
       } catch (e) {
         /* 각 발언의 오류는 말풍선으로 이미 표시돼요 */
       } finally {
@@ -3190,7 +3280,8 @@
         model: model,
         messages: [{ role: 'user', content: content.length > 1 ? content : text }],
         modalities: ['image', 'text'],
-        max_tokens: 900
+        max_tokens: 900,
+        reasoning: { exclude: true }
       };
       var res = await fetch(CONFIG.openRouter.chatUrl, {
         method: 'POST',
@@ -3280,7 +3371,7 @@
 
   function buildToneSelects() {
     var list = CONFIG.tonePresets || [];
-    var defaultKey = CONFIG.defaultGlobalTone || 'polite';
+    var defaultKey = CONFIG.defaultGlobalTone || 'casual';
     var globalSel = $('settingsGlobalTone');
     if (globalSel) {
       globalSel.innerHTML = '';
@@ -3440,12 +3531,12 @@
     /* v1.4.0 말투: 이 10종 키(또는 'follow') 외의 값은 기본값으로 돌려요. */
     var globalToneEl = $('settingsGlobalTone');
     var globalToneVal = globalToneEl ? globalToneEl.value : '';
-    state.settings.globalTone = isValidToneKey(globalToneVal) ? globalToneVal : (CONFIG.defaultGlobalTone || 'polite');
+    state.settings.globalTone = isValidToneKey(globalToneVal) ? globalToneVal : (CONFIG.defaultGlobalTone || 'casual');
     var charTones = {};
     TONE_FIELDS.forEach(function (f) {
       var sel = $(f.selectId);
-      var v = sel ? sel.value : 'follow';
-      charTones[f.key] = (v === 'follow' || isValidToneKey(v)) ? v : 'follow';
+      var v = sel ? sel.value : defaultToneForKey(f.key);
+      charTones[f.key] = (v === 'follow' || isValidToneKey(v)) ? v : defaultToneForKey(f.key);
     });
     state.settings.charTones = charTones;
     /* v1.5.0 공통 배경지식: ON/OFF와 텍스트를 글자수 자르기·trim 없이 원문 그대로 저장해요. */
@@ -3468,11 +3559,22 @@
     toast(state.settings.apiKey ? '설정을 저장했어요 ✓' : '저장했어요. API 키를 넣어야 AI가 답해요.');
   }
 
+  /* v1.6.3: '기본값으로' 리셋 시 말투도 확정 기본 조합(전체·3인 = 편한 반말, 팀장 = 친근한 존댓말)으로 되돌려요. */
+  function resetToneFields() {
+    var g = $('settingsGlobalTone');
+    if (g) { g.value = CONFIG.defaultGlobalTone || 'casual'; }
+    TONE_FIELDS.forEach(function (f) {
+      var sel = $(f.selectId);
+      if (sel) { sel.value = defaultToneForKey(f.key); }
+    });
+  }
+
   function resetModelFields() {
     MODEL_FIELDS.forEach(function (f) {
       buildModelSelect(f.key, CONFIG.defaultModels[f.key]);
     });
     $('settingsModelImage').value = CONFIG.defaultModels.image;
+    resetToneFields();
     toast('모델 기본값을 채웠어요. 저장을 눌러 적용해요.');
   }
 
@@ -3741,6 +3843,11 @@
     window.__AI_OFFICE_TEST__.mentionLabel = mentionLabel;
     window.__AI_OFFICE_TEST__.mentionToastText = mentionToastText;
     window.__AI_OFFICE_TEST__.debateRoleFor = debateRoleFor;
+    window.__AI_OFFICE_TEST__.debateStageFor = debateStageFor;
+    window.__AI_OFFICE_TEST__.isFinalDebateRound = isFinalDebateRound;
+    window.__AI_OFFICE_TEST__.buildDebatePacingBlock = buildDebatePacingBlock;
+    window.__AI_OFFICE_TEST__.buildDebateTurnMessages = buildDebateTurnMessages;
+    window.__AI_OFFICE_TEST__.buildLeaderSummaryMessages = buildLeaderSummaryMessages;
     window.__AI_OFFICE_TEST__.finalizeCompletion = finalizeCompletion;
     window.__AI_OFFICE_TEST__.streamChat = streamChat;
     window.__AI_OFFICE_TEST__.toggleAllCharacters = toggleAllCharacters;
@@ -3763,6 +3870,7 @@
     window.__AI_OFFICE_TEST__.toggleVoiceInput = toggleVoiceInput;
     window.__AI_OFFICE_TEST__.voiceState = voiceState;
     window.__AI_OFFICE_TEST__.tonePresetByKey = tonePresetByKey;
+    window.__AI_OFFICE_TEST__.defaultToneForKey = defaultToneForKey;
     window.__AI_OFFICE_TEST__.getGlobalTone = getGlobalTone;
     window.__AI_OFFICE_TEST__.getCharTone = getCharTone;
     window.__AI_OFFICE_TEST__.getToneForCharacter = getToneForCharacter;
