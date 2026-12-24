@@ -1,7 +1,7 @@
 /* Roundtable — Service Worker (오프라인 앱 셸 캐시)
  * 같은 출처(static shell)만 캐시하고, OpenRouter API 같은 외부 요청은 건드리지 않습니다.
  */
-var CACHE_NAME = 'roundtable-shell-v1.4.2';
+var CACHE_NAME = 'roundtable-shell-v1.4.3';
 var APP_SHELL = [
   './',
   './index.html',

@@ -35,6 +35,59 @@
     return s;
   }
 
+  /* ───────────────────────── v1.4.3 멘션 라우팅 ─────────────────────────
+   * 메시지에 "제미니야", "@gpt", "클로드한테"처럼 별명이 보이면 그 AI만 답변해요.
+   * 추가 API 호출 없이 로컬 문자열 매칭만으로 동작해요(0원).
+   * - '@별명' 또는 문장·절 앞머리나 공백·구두점 뒤의 '별명 + 호격/조사/구두점/끝'만 인식
+   * - 영문 별명은 단어 경계로 검사하고, 'gpt-6-luna' 같은 모델 이름(하이픈 조합)은 제외
+   * - 두 명 이상 부르면 모두 반환, 아무도 안 부르면 [] (켜져 있는 AI 전원 답변)
+   * - 팀장(leader)은 자동 멘션 대상이 아니에요(기존 수동 토글 규칙 유지). */
+  var MENTION_ALIAS_RE_CACHE = {};
+  var MENTION_SUFFIXES = '이랑|한테|에게|하고|야|아|님|씨|은|는|이|가|께|도|만|랑|와|과';
+  function escapeRegExp(s) {
+    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+  function mentionRegexFor(alias) {
+    var key = String(alias).toLowerCase();
+    if (MENTION_ALIAS_RE_CACHE[key]) { return MENTION_ALIAS_RE_CACHE[key]; }
+    var esc = escapeRegExp(key);
+    var re;
+    if (/^[a-z0-9]+$/.test(key)) {
+      /* 영문 별명: 단어 경계 + 하이픈으로 이어진 모델명(gpt-6-luna, claude-sonnet 등)은 제외 */
+      re = new RegExp('(^|[^A-Za-z0-9_\\u3131-\\uD7A3-])@?' + esc +
+        '(?=$|[^A-Za-z0-9_\\u3131-\\uD7A3-]|(?:' + MENTION_SUFFIXES + '))', 'i');
+    } else {
+      re = new RegExp('(^|[^A-Za-z0-9_\\u3131-\\uD7A3])@?' + esc +
+        '(?=$|[^\\u3131-\\uD7A3]|(?:' + MENTION_SUFFIXES + '))');
+    }
+    MENTION_ALIAS_RE_CACHE[key] = re;
+    return re;
+  }
+  function detectMentionedCharacters(text) {
+    var s = String(text == null ? '' : text);
+    var out = [];
+    if (!trimStr(s)) { return out; }
+    var aliases = CONFIG.mentionAliases || {};
+    CONFIG.aiOrder.forEach(function (id) {
+      var list = aliases[id] || [];
+      for (var i = 0; i < list.length; i++) {
+        var alias = trimStr(list[i]);
+        if (!alias) { continue; }
+        if (mentionRegexFor(alias).test(s)) { out.push(id); break; }
+      }
+    });
+    return out;
+  }
+  function mentionLabel(id) {
+    var list = (CONFIG.mentionAliases && CONFIG.mentionAliases[id]) || [];
+    if (list.length) { return list[0]; }
+    var ch = CONFIG.characters[id];
+    return ch ? (ch.shortName || ch.name || id) : id;
+  }
+  function mentionToastText(ids) {
+    return '🎯 ' + ids.map(mentionLabel).join(' · ') + '에게 답장 중';
+  }
+
   function isCoarsePointer() {
     try { return !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches); } catch (e) { return false; }
   }
@@ -1573,9 +1626,19 @@
     }
 
     var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
-    if (selected.length === 0) {
-      toast('부를 AI를 한 명 이상 선택해 주세요. (전체 버튼을 눌러도 돼요)');
-      return;
+    /* v1.4.3 멘션 라우팅: 이름이 호출되면 그 AI만 이번 턴에 답변해요.
+     * 호출된 AI의 토글이 꺼져 있어도 토글 상태는 바꾸지 않고 1회만 응답해요.
+     * 아무도 부르지 않았으면 기존처럼 켜져 있는 AI 전원이 답변해요. */
+    var mentioned = detectMentionedCharacters(text);
+    var targets;
+    if (mentioned.length > 0) {
+      targets = mentioned.slice();
+    } else {
+      if (selected.length === 0) {
+        toast('부를 AI를 한 명 이상 선택해 주세요. (전체 버튼을 눌러도 돼요)');
+        return;
+      }
+      targets = selected;
     }
 
     var userMsg = {
@@ -1590,7 +1653,8 @@
     state.autoScroll = true;
     pushMessage(userMsg);
     scrollChatToBottom(true);
-    await runChatPipeline(selected, userMsg);
+    if (mentioned.length > 0) { toast(mentionToastText(targets)); }
+    await runChatPipeline(targets, userMsg);
   }
 
   async function runChatPipeline(selectedIds, userMsg) {
@@ -2614,6 +2678,9 @@
     window.__AI_OFFICE_TEST__.parseApiError = parseApiError;
     window.__AI_OFFICE_TEST__.AppError = AppError;
     window.__AI_OFFICE_TEST__.stripNamePrefix = stripNamePrefix;
+    window.__AI_OFFICE_TEST__.detectMentionedCharacters = detectMentionedCharacters;
+    window.__AI_OFFICE_TEST__.mentionLabel = mentionLabel;
+    window.__AI_OFFICE_TEST__.mentionToastText = mentionToastText;
     window.__AI_OFFICE_TEST__.debateRoleFor = debateRoleFor;
     window.__AI_OFFICE_TEST__.finalizeCompletion = finalizeCompletion;
     window.__AI_OFFICE_TEST__.streamChat = streamChat;

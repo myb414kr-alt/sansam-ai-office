@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.4.2',
+    version: '1.4.3',
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */
@@ -177,6 +177,15 @@
       }
     },
     aiOrder: ['gpt', 'claude', 'gemini'],
+    /* v1.4.3 멘션 라우팅 — 메시지에 이 별명들이 보이면 해당 AI만 그 턴에 답변해요.
+     * 추가 API 호출 없이(0원) 로컬 문자열 매칭만으로 동작해요.
+     * 토스트 이름은 배열의 첫 번째 별명을 그대로 써요(예: 제미니, 클로드, 지피티).
+     * 팀장(leader)은 자동 멘션 대상이 아니에요(기존 수동 토글 그대로). */
+    mentionAliases: {
+      gpt: ['지피티', '챗지피티', 'gpt', 'chatgpt'],
+      claude: ['클로드', 'claude'],
+      gemini: ['제미니', '제미나이', 'gemini']
+    },
     /* 기본 모델 — 가성비 유료 조합 (신규 설치·기본값 복원 시 선택돼요).
      * 기존 사용자가 localStorage에 직접 저장해 둔 모델은 그대로 유지돼요. */
     defaultModels: {
