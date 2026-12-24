@@ -812,7 +812,7 @@
     var img = $('roomImg');
     if (!img || !scene) { return; }
     img.src = scene.image;
-    img.alt = 'Roundtable 원탁 회의실 — 미니어처 3D 사무실의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 노트북을 펼쳐 앉아 있어요.';
+    img.alt = 'Roundtable 원탁 회의실 — 미니어처 3D 사무실의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티, 코랄 곰 클로드, 라벤더 고양이 제미나이가 노트북을 펼쳐 앉아 있고, 오른쪽 독립 데스크에는 차콜 후드에 동그란 안경을 쓴 시바 팀장이 앉아 있어요.';
     buildRoomOverlays();
   }
 
@@ -823,7 +823,12 @@
     Array.prototype.forEach.call(old, function (n) { if (n.parentNode) { n.parentNode.removeChild(n); } });
 
     var scene = CONFIG.scenes.meeting || CONFIG.scenes[Object.keys(CONFIG.scenes)[0]];
-    CONFIG.aiOrder.forEach(function (id) {
+    /* v1.6.2: 원탁 3인(gpt·claude·gemini) + 오른쪽 독립 데스크 팀장(leader)까지 4명 모두
+     * 장면 앵커의 말풍선·발광 파동 링을 써요. leader는 채팅 선택(aiOrder)에는 넣지 않고
+     * 별도 칩(chipLeader)으로 다루지만, 무대 위 좌표(anchors.leader)는 있어야 해요. */
+    var stageIds = CONFIG.aiOrder.slice();
+    if (CONFIG.characters.leader && stageIds.indexOf('leader') === -1) { stageIds.push('leader'); }
+    stageIds.forEach(function (id) {
       var ch = CONFIG.characters[id];
       var pos = scene.anchors[id];
       if (!pos) { return; }
@@ -1018,6 +1023,8 @@
       });
       applySpeakingState(id, !!state.thinking[id]);
     });
+    /* v1.6.2: 팀장(leader)도 무대 위 발광 파동 링·말풍선 speaking 상태를 동기화해요. */
+    if (CONFIG.characters.leader) { applySpeakingState('leader', !!state.thinking.leader); }
   }
 
   function setThinking(id, on) {
@@ -1042,7 +1049,6 @@
         refreshMood();
       }
     }
-    if (id === 'leader') { return; }
     applySpeakingState(id, on);
   }
 
