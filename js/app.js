@@ -1125,16 +1125,19 @@
     }, delay);
   }
 
-  /* ───────────────────────── v1.6.5 🎬 진짜 움직이는 무한 루프 영상 (meeting-idle.mp4) ─────────────────────────
+  /* ───────────────────────── v1.6.6 🎬 진짜 움직이는 무한 루프 영상 (meeting-idle.mp4) ─────────────────────────
    * 대기(idle) 중에는 6초 무한 루프 H.264 영상(#roomIdleVideo)이 meeting.jpg 위에서 계속 재생돼요.
    * - thinking/talking 오버레이(#roomImgThinking/#roomImgTalking)는 영상보다 위(z-index 2 > 1)라
    *   AI가 고민/말하기 상태가 되면 기존 0.35s 크로스페이드가 영상 위에 부드럽게 겹쳐요.
    * - prefers-reduced-motion: reduce → 영상 display:none + pause() → 정지 meeting.jpg만 표시.
    * - 탭/앱이 백그라운드(visibilitychange) → pause() → 돌아오면 play().catch(()=>{}) 재개.
-   * - 로드/재생 실패(error 이벤트·play() 거부) → 조용히 영상 숨김 → 정지 meeting.jpg 폴백(에러 표시 금지).
+   * - v1.6.6: 자동재생 차단(NotAllowedError 등 play() 거부)은 영구 폴백하지 않아요!
+   *   영상을 그대로 보이게 둔 채 첫 사용자 제스처(pointerdown/touchstart/click)에서 play()를 다시 시도해요.
+   * - 실제 미디어 오류(error 이벤트: 디코드 실패·404 등)일 때만 조용히 영상 숨김 → 정지 meeting.jpg 폴백(에러 표시 금지).
    * - 영상이 실제로 재생 중이면 랜덤 정지 이미지 idle 깜짝 전환(scheduleIdleMotion)을 끄고,
    *   AI 응답 시 thinking/talking 전환은 그대로 동작해요. */
-  var idleVideoState = { failed: false, playing: false };
+  var idleVideoState = { failed: false, playing: false, gestureRetryBound: false };
+  var IDLE_VIDEO_GESTURE_EVENTS = ['pointerdown', 'touchstart', 'click'];
 
   function getIdleVideoEl() {
     return $('roomIdleVideo');
@@ -1165,6 +1168,28 @@
     }
   }
 
+  /* v1.6.6: play()가 자동재생 차단(NotAllowedError 등)으로 거부됐을 때 —
+   * 영상을 숨기지 않고(그대로 보이게 두고) 첫 사용자 제스처에서 다시 play()를 시도해요.
+   * 실제 미디어 오류는 'error' 이벤트 → failIdleVideo()에서만 폴백해요. */
+  function bindIdleVideoGestureRetry() {
+    if (idleVideoState.gestureRetryBound) { return; }
+    idleVideoState.gestureRetryBound = true;
+    var retry = function () {
+      if (!idleVideoState.gestureRetryBound) { return; }
+      idleVideoState.gestureRetryBound = false;
+      IDLE_VIDEO_GESTURE_EVENTS.forEach(function (name) {
+        if (typeof document.removeEventListener === 'function') {
+          try { document.removeEventListener(name, retry); } catch (e) { /* ignore */ }
+        }
+      });
+      if (idleVideoState.failed || prefersReducedMotion()) { return; }
+      syncIdleVideo();
+    };
+    IDLE_VIDEO_GESTURE_EVENTS.forEach(function (name) {
+      document.addEventListener(name, retry, { once: true, passive: true });
+    });
+  }
+
   /* 비디오 표시/숨김·재생을 현재 환경(prefers-reduced-motion·탭 표시·상태)에 맞춰요. */
   function syncIdleVideo() {
     var v = getIdleVideoEl();
@@ -1185,18 +1210,22 @@
         var p = v.play();
         if (p && typeof p.then === 'function') {
           p.then(function () { markIdleVideoPlaying(); }, function () {
-            /* 자동재생이 막히면 조용히 정지 이미지 폴백 */
-            idleVideoState.failed = true;
-            hideIdleVideoEl(v);
+            /* v1.6.6: 자동재생 차단(NotAllowedError 등)은 영구 숨김하지 않고,
+             * 영상을 그대로 보이게 둔 채 첫 사용자 제스처에서 play()를 다시 시도해요. */
+            idleVideoState.playing = false;
+            bindIdleVideoGestureRetry();
           });
         } else {
           markIdleVideoPlaying();
         }
-      } catch (e) { /* ignore */ }
+      } catch (e) {
+        idleVideoState.playing = false;
+        bindIdleVideoGestureRetry();
+      }
     }
   }
 
-  /* 로드/재생 실패 → 조용히 meeting.jpg 정지 이미지로 폴백 (에러 표시 없음) */
+  /* 실제 미디어 오류(디코드 실패·404 등 error 이벤트) → 조용히 meeting.jpg 정지 이미지로 폴백 (에러 표시 없음) */
   function failIdleVideo() {
     idleVideoState.failed = true;
     hideIdleVideoEl(getIdleVideoEl());
@@ -1205,6 +1234,14 @@
   function setupIdleVideo() {
     var v = getIdleVideoEl();
     if (!v) { return; }
+    /* v1.6.6: 일부 모바일/웹뷰는 HTML 속성만으로는 자동재생을 허용하지 않아 JS 속성·속성명을 함께 강제해요. */
+    v.muted = true;
+    v.defaultMuted = true;
+    v.playsInline = true;
+    v.loop = true;
+    v.setAttribute('muted', '');
+    v.setAttribute('playsinline', '');
+    v.setAttribute('webkit-playsinline', '');
     v.addEventListener('error', failIdleVideo);
     v.addEventListener('playing', function () { markIdleVideoPlaying(); });
     syncIdleVideo();
