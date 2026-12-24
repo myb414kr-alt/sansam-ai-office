@@ -40,8 +40,9 @@
    * 추가 API 호출 없이 로컬 문자열 매칭만으로 동작해요(0원).
    * - '@별명' 또는 문장·절 앞머리나 공백·구두점 뒤의 '별명 + 호격/조사/구두점/끝'만 인식
    * - 영문 별명은 단어 경계로 검사하고, 'gpt-6-luna' 같은 모델 이름(하이픈 조합)은 제외
-   * - 두 명 이상 부르면 모두 반환, 아무도 안 부르면 [] (켜져 있는 AI 전원 답변)
-   * - 팀장(leader)은 자동 멘션 대상이 아니에요(기존 수동 토글 규칙 유지). */
+   * - 두 명 이상 부르면 모두 반환(문장에 나온 순서), 아무도 안 부르면 [] (켜져 있는 AI 전원 답변)
+   * - v1.4.4부터 팀장(leader)도 멘션 대상이에요("팀장아", "팀장님", "@팀장", "솔라" 등).
+   *   팀장을 직접 부르면 자동 총괄(요약)이 아니라 최근 맥락을 읽은 '직접 대화'로 답해요. */
   var MENTION_ALIAS_RE_CACHE = {};
   var MENTION_SUFFIXES = '이랑|한테|에게|하고|야|아|님|씨|은|는|이|가|께|도|만|랑|와|과';
   function escapeRegExp(s) {
@@ -68,14 +69,22 @@
     var out = [];
     if (!trimStr(s)) { return out; }
     var aliases = CONFIG.mentionAliases || {};
-    CONFIG.aiOrder.forEach(function (id) {
+    var found = [];
+    Object.keys(aliases).forEach(function (id) {
+      if (!CONFIG.characters[id]) { return; }
       var list = aliases[id] || [];
+      var best = -1;
       for (var i = 0; i < list.length; i++) {
         var alias = trimStr(list[i]);
         if (!alias) { continue; }
-        if (mentionRegexFor(alias).test(s)) { out.push(id); break; }
+        var m = mentionRegexFor(alias).exec(s);
+        if (m && (best === -1 || m.index < best)) { best = m.index; }
       }
+      if (best !== -1) { found.push({ id: id, index: best }); }
     });
+    /* 여러 명을 부르면 메시지에 이름이 먼저 나온 순서로 반환해요(예: "팀장이랑 제미니" → ['leader','gemini']). */
+    found.sort(function (a, b) { return a.index - b.index; });
+    for (var k = 0; k < found.length; k++) { out.push(found[k].id); }
     return out;
   }
   function mentionLabel(id) {
@@ -196,9 +205,9 @@
 
   /* 캐릭터의 기본 프롬프트 + 선택된 말투 지시(최우선). 기본 프롬프트에는 말투 고정 지시가 없어서
    * 어떤 말투를 골라도(사극·반말·전라도 사투리 등) 충돌하지 않아요. */
-  function buildSystemPrompt(charId) {
+  function buildSystemPrompt(charId, baseOverride) {
     var ch = CONFIG.characters[charId];
-    var base = ch ? ch.systemPrompt : '';
+    var base = baseOverride != null ? baseOverride : (ch ? ch.systemPrompt : '');
     var preset = tonePresetByKey(getToneForCharacter(charId));
     if (!preset) { preset = (CONFIG.tonePresets && CONFIG.tonePresets[0]) || { instruction: '' }; }
     var toneLine = '■ 말투 지시 (최우선): ' + preset.instruction +
@@ -1628,11 +1637,14 @@
     var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
     /* v1.4.3 멘션 라우팅: 이름이 호출되면 그 AI만 이번 턴에 답변해요.
      * 호출된 AI의 토글이 꺼져 있어도 토글 상태는 바꾸지 않고 1회만 응답해요.
-     * 아무도 부르지 않았으면 기존처럼 켜져 있는 AI 전원이 답변해요. */
+     * 아무도 부르지 않았으면 기존처럼 켜져 있는 AI 전원이 답변해요.
+     * v1.4.4: '팀장'도 멘션 대상이에요. 팀장을 직접 부르면(mentioned에 leader 포함)
+     * 다른 AI는 부른 경우에만 답하고, 팀장은 자동 총괄이 아닌 직접 대화로 답해요. */
     var mentioned = detectMentionedCharacters(text);
+    var leaderDirect = mentioned.indexOf('leader') !== -1;
     var targets;
     if (mentioned.length > 0) {
-      targets = mentioned.slice();
+      targets = mentioned.filter(function (id) { return id !== 'leader'; });
     } else {
       if (selected.length === 0) {
         toast('부를 AI를 한 명 이상 선택해 주세요. (전체 버튼을 눌러도 돼요)');
@@ -1653,8 +1665,12 @@
     state.autoScroll = true;
     pushMessage(userMsg);
     scrollChatToBottom(true);
-    if (mentioned.length > 0) { toast(mentionToastText(targets)); }
-    await runChatPipeline(targets, userMsg);
+    if (mentioned.length > 0) { toast(mentionToastText(mentioned)); }
+    if (leaderDirect) {
+      await runLeaderMentionPipeline(targets, userMsg);
+    } else {
+      await runChatPipeline(targets, userMsg);
+    }
   }
 
   async function runChatPipeline(selectedIds, userMsg) {
@@ -1662,6 +1678,24 @@
     updateBusyUI();
     var results = {};
     try {
+      await runCharactersChat(selectedIds, results);
+      if (state.ui.leader) {
+        var okIds = selectedIds.filter(function (id) {
+          return results[id] && results[id].ok && results[id].text;
+        });
+        if (okIds.length > 0) {
+          var answers = okIds.map(function (id) { return { speaker: id, text: results[id].text }; });
+          await runLeaderSummary({ question: userMsg.text || '', answers: answers, kind: 'summary' });
+        }
+      }
+    } finally {
+      state.busy = false;
+      updateBusyUI();
+    }
+  }
+
+  /* v1.4.4: 선택된 AI들을 순차(릴레이) 또는 병렬로 호출해요(팀장 총괄은 호출하지 않아요). */
+  async function runCharactersChat(selectedIds, results) {
       if (getReplyMode() === 'parallel') {
         await Promise.all(selectedIds.map(function (id) {
           return runOneCharacterChat(id, results).then(function (res) {
@@ -1691,20 +1725,6 @@
           }
         }
       }
-
-      if (state.ui.leader) {
-        var okIds = selectedIds.filter(function (id) {
-          return results[id] && results[id].ok && results[id].text;
-        });
-        if (okIds.length > 0) {
-          var answers = okIds.map(function (id) { return { speaker: id, text: results[id].text }; });
-          await runLeaderSummary({ question: userMsg.text || '', answers: answers, kind: 'summary' });
-        }
-      }
-    } finally {
-      state.busy = false;
-      updateBusyUI();
-    }
   }
 
   async function runOneCharacterChat(id, results) {
@@ -1769,6 +1789,104 @@
       return { ok: false, error: ae };
     } finally {
       setThinking(id, false);
+    }
+  }
+
+  /* ───────────────────────── v1.4.4 팀장 직접 대화 ─────────────────────────
+   * 사용자가 "팀장아", "팀장님 이거 봐", "@팀장"처럼 팀장을 직접 부른 경우에만 쓰는 모드예요.
+   * 자동 총괄(3명 답변을 한 줄로 정리)과 달리, 최근 대화 맥락을 읽고 방의 팀장으로서
+   * 자연스럽게 짧게 대화하듯 답해요. */
+  var LEADER_DIRECT_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 다른 AI들의 답변을 모아 한 줄로 마무리하는 자동 시간이 아니라, 사용자가 "팀장"을 직접 이름으로 불러 대화하는 시간이에요. 최근 대화 맥락을 읽고, 방의 팀장답게 자연스럽고 짧게(2~4문장) 핵심 있게 한국어로 대화해요. 질문에는 바로 답하고, 필요하면 다음 행동 하나만 덧붙여요. [팀장] 같은 이름 접두어나 보고서식 접두어 없이 바로 본문부터 말해요.';
+
+  function buildLeaderDirectMessages() {
+    var arr = buildContextMessages('leader');
+    if (arr.length && arr[0].role === 'system') {
+      arr[0] = { role: 'system', content: buildSystemPrompt('leader', LEADER_DIRECT_SYSTEM_PROMPT) };
+    }
+    arr.push({
+      role: 'user',
+      content: '지금 사용자가 당신 "팀장"을 직접 불렀어요. 위 최근 대화 맥락을 이어받아, 방의 팀장으로서 자연스럽게 짧게 답해 주세요. 말투는 시스템의 말투 지시를 따르고, [팀장] 같은 이름 접두어 없이 본문부터 시작해요.'
+    });
+    return arr;
+  }
+
+  async function runLeaderDirectReply() {
+    var model = state.settings.models.leader;
+    var apiMessages = buildLeaderDirectMessages();
+    var msg = null;
+    setThinking('leader', true);
+    try {
+      var fullText = await streamChat({
+        model: model,
+        messages: apiMessages,
+        maxTokens: CONFIG.leaderMaxTokens || 1200,
+        onDelta: function (piece, full) {
+          if (!msg) {
+            msg = { id: uid(), role: 'assistant', speaker: 'leader', kind: 'chat', text: '', modelId: model, ts: Date.now() };
+            addStreamingMessage(msg);
+          }
+          msg.text = full;
+          scheduleStreamUpdate(msg);
+        }
+      });
+      if (!msg) {
+        var clean = stripNamePrefix(trimStr(fullText));
+        msg = {
+          id: uid(), role: 'assistant', speaker: 'leader', kind: 'chat',
+          text: clean || '지금은 답변을 드리기 어려워요. 다시 한 번 말 걸어 주세요.',
+          modelId: model, ts: Date.now()
+        };
+        pushMessage(msg);
+      } else {
+        msg.text = stripNamePrefix(trimStr(fullText || msg.text));
+        if (!trimStr(msg.text)) {
+          removeMessage(msg.id);
+          msg = null;
+          throw new AppError('empty', '답변을 드리지 못했어요. 다시 시도해 주세요.', '');
+        }
+        finishStreamingMessage(msg);
+      }
+      return msg.text;
+    } catch (err) {
+      if (msg) {
+        var hadText = stripNamePrefix(trimStr(msg.text));
+        if (hadText) {
+          msg.text = hadText;
+          stopStreamUpdate(msg);
+          saveMessages();
+          refreshMessageEl(msg);
+        } else {
+          removeMessage(msg.id);
+          msg = null;
+        }
+      }
+      var ae = toAppError(err);
+      pushMessage({
+        id: uid(), role: 'assistant', speaker: 'leader', kind: 'error',
+        text: '팀장 답변 중 문제가 생겼어요. ' + ae.message, action: ae.action || '', modelId: model, ts: Date.now()
+      });
+      return '';
+    } finally {
+      setThinking('leader', false);
+    }
+  }
+
+  /* 팀장을 직접 부른 턴의 파이프라인.
+   * - 팀장만 불렀으면 targets는 [] → 다른 AI는 절대 호출하지 않고 팀장만 1회 직접 답변.
+   * - "팀장이랑 제미니"처럼 함께 불렀으면 그 AI들만 먼저 답한 뒤 팀장이 직접 답변.
+   * - 이 턴에서는 자동 총괄(runLeaderSummary)을 따로 돌리지 않아요(중복 답변 방지). */
+  async function runLeaderMentionPipeline(targets, userMsg) {
+    state.busy = true;
+    updateBusyUI();
+    var results = {};
+    try {
+      if (targets.length > 0) {
+        await runCharactersChat(targets, results);
+      }
+      await runLeaderDirectReply();
+    } finally {
+      state.busy = false;
+      updateBusyUI();
     }
   }
 
@@ -2679,6 +2797,8 @@
     window.__AI_OFFICE_TEST__.AppError = AppError;
     window.__AI_OFFICE_TEST__.stripNamePrefix = stripNamePrefix;
     window.__AI_OFFICE_TEST__.detectMentionedCharacters = detectMentionedCharacters;
+    window.__AI_OFFICE_TEST__.buildLeaderDirectMessages = buildLeaderDirectMessages;
+    window.__AI_OFFICE_TEST__.LEADER_DIRECT_SYSTEM_PROMPT = LEADER_DIRECT_SYSTEM_PROMPT;
     window.__AI_OFFICE_TEST__.mentionLabel = mentionLabel;
     window.__AI_OFFICE_TEST__.mentionToastText = mentionToastText;
     window.__AI_OFFICE_TEST__.debateRoleFor = debateRoleFor;
