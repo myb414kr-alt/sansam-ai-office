@@ -37,83 +37,134 @@
 
   /* ───────────────────────── v1.4.3 멘션 라우팅 ─────────────────────────
    * 메시지에 "제미니야", "@gpt", "클로드한테"처럼 별명이 보이면 그 AI만 답변해요.
-   * 추가 API 호출 없이 로컬 문자열 매칭만으로 동작해요(0원).
-   * - '@별명' 또는 문장·절 앞머리나 공백·구두점 뒤의 '별명 + 호격/조사/구두점/끝'만 인식
+   * - '@별명' 또는 공백·구두점 뒤의 '별명 + 호격/조사/구두점/끝'만 인식
    * - 영문 별명은 단어 경계로 검사하고, 'gpt-6-luna' 같은 모델 이름(하이픈 조합)은 제외
    * - 두 명 이상 부르면 모두 반환(문장에 나온 순서), 아무도 안 부르면 [] (켜져 있는 AI 전원 답변)
    * - v1.4.4부터 팀장(leader)도 멘션 대상이에요("팀장아", "팀장님", "@팀장", "솔라" 등).
-   *   팀장을 직접 부르면 자동 총괄(요약)이 아니라 최근 맥락을 읽은 '직접 대화'로 답해요. */
-  var MENTION_ALIAS_RE_CACHE = {};
-  var MENTION_SUFFIXES = '이랑|한테|에게|하고|야|아|님|씨|은|는|이|가|께|도|만|랑|와|과';
-  function escapeRegExp(s) {
-    return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-  function mentionRegexFor(alias) {
-    var key = String(alias).toLowerCase();
-    if (MENTION_ALIAS_RE_CACHE[key]) { return MENTION_ALIAS_RE_CACHE[key]; }
-    var esc = escapeRegExp(key);
-    var re;
-    if (/^[a-z0-9]+$/.test(key)) {
-      /* 영문 별명: 단어 경계 + 하이픈으로 이어진 모델명(gpt-6-luna, claude-sonnet 등)은 제외 */
-      re = new RegExp('(^|[^A-Za-z0-9_\\u3131-\\uD7A3-])@?' + esc +
-        '(?=$|[^A-Za-z0-9_\\u3131-\\uD7A3-]|(?:' + MENTION_SUFFIXES + '))', 'i');
-    } else {
-      re = new RegExp('(^|[^A-Za-z0-9_\\u3131-\\uD7A3])@?' + esc +
-        '(?=$|[^\\u3131-\\uD7A3]|(?:' + MENTION_SUFFIXES + '))');
-    }
-    MENTION_ALIAS_RE_CACHE[key] = re;
-    return re;
-  }
-  /* v1.6.0: 팀장(솔라/leader)은 실제 호격·호출일 때만 멘션으로 인정해요.
-   * "너희들 팀장 말하는거 보여?", "팀장이 좀 멍청하다 그치"처럼 3인칭 주어·목적어·수식어로
-   * 쓰인 말은 'leader' 멘션에서 제외해 3명(AI 전체)에게 묻는 일반 채팅으로 보내요.
-   * 인정: @팀장, 팀장아, 팀장님, 팀장씨, 팀장, / 팀장! / 팀장? / 팀장:, 문장 맨 끝의 팀장,
-   *       팀장이랑·팀장하고·팀장랑(다른 AI와 함께 호출), 문장 앞쪽 호출 "팀장 뭐해"·"팀장 불러줘"
-   * 제외: 팀장이/팀장은/팀장도/팀장의/팀장을, 팀장 말하는…, 팀장 보고…, "너희들/얘들아/다들"과
-   *       함께 3인칭으로 가리키는 맨몸 팀장 */
-  var LEADER_GROUP_CONTEXT_RE = /(너희들|얘들아|다들|걔들|쟤들)/;
-  var LEADER_THIRD_PERSON_WORDS = ['보고', '말하는', '말한', '말을', '말이', '얘기', '이야기', '답변', '응답', '발언', '메시지', '총괄', '요약', '모델', '역할', '자리', '쪽', '처럼', '같은', '이란', '라는'];
-  var LEADER_THIRD_PERSON_ATTACHED = ['이', '은', '도', '의', '을', '가', '는', '를', '란', '게', '건', '걸'];
-  var LEADER_CALL_ATTACHED = ['아', '야', '님', '씨'];
-  var LEADER_WITH_ATTACHED = ['이랑', '하고', '랑', '와', '과', '한테', '에게', '께'];
+   *   팀장을 직접 부르면 자동 총괄(요약)이 아니라 최근 맥락을 읽은 '직접 대화'로 답해요.
+   * - v1.6.1: v1.6.0에서 팀장에게만 적용한 '실제 호격·호출만 인정' 규칙을 4명 전원
+   *   (gpt·claude·gemini·leader)에게 공통 적용해요. "제미니가 멍청하다", "너희들 제미니는 어떻게 생각해",
+   *   "클로드 말하는거 보여?"처럼 3인칭으로 가리키는 말은 멘션에서 빼요.
+   *   인정: @이름, 이름아/야/님/씨/만, 이름, ! ? : (구두점이 바로 붙은 호칭), 문장 끝의 이름,
+   *         짧은 되묻기("제미니는?"·"클로드는?"·"지피티는?"·"팀장은?"), "제미니는 어때?",
+   *         이름이랑·하고·랑·와·과·한테·에게(다른 AI와 함께 호출), 문장 앞쪽 호출 "제미니 이거 봐"·"클로드 뭐해"
+   *   제외: 이름이/은/는/도/의/을/가/를 등으로 3인칭 주어·목적어로 쓰인 말, "말하는…·보고…" 같은 서술어와
+   *         함께 쓴 말, "너희들/얘들아/다들"과 함께 가리키는 맨몸 이름, "빼고·제외·말고"가 바로 붙은 이름 */
+  var MENTION_GROUP_CONTEXT_RE = /(너희들|얘들아|다들|걔들|쟤들)/;
+  var MENTION_THIRD_PERSON_WORDS = ['보고', '말하는', '말한', '말을', '말이', '얘기', '이야기', '답변', '응답', '발언', '메시지', '총괄', '요약', '모델', '역할', '자리', '쪽', '처럼', '같은', '이란', '라는'];
+  var MENTION_THIRD_PERSON_ATTACHED = ['이', '은', '도', '의', '을', '가', '는', '를', '란', '게', '건', '걸'];
+  var MENTION_CALL_ATTACHED = ['아', '야', '님', '씨', '만'];
+  var MENTION_WITH_ATTACHED = ['이랑', '하고', '랑', '와', '과', '한테', '에게', '께'];
+  var MENTION_EXCLUDE_WORDS = ['빼고', '제외', '말고'];
+  var MENTION_DIRECT_QUESTION_RE = /^어때|^어떄|^어떠니|^어떤데|^어떻니/;
   function isMentionWordChar(ch) {
     return !!ch && /[A-Za-z0-9_가-힣]/.test(ch);
   }
-  function isLeaderDirectCall(after, atPrefixed, groupContext) {
+  function isMentionDirectCall(after, atPrefixed, groupContext) {
     if (atPrefixed) { return true; }
-    if (!after) { return true; }  /* 문장 맨 끝의 팀장 */
+    if (!after) { return true; }  /* 문장 맨 끝의 이름 */
     var first = after.charAt(0);
-    /* 결합 조사(이랑·하고·랑·와·과·한테·에게·께) — "팀장이랑 제미니" 같은 동반 호출 */
-    for (var w = 0; w < LEADER_WITH_ATTACHED.length; w++) {
-      var withWord = LEADER_WITH_ATTACHED[w];
+    /* 결합 조사(이랑·하고·랑·와·과·한테·에게·께) — "클로드랑 제미니" 같은 동반 호출 */
+    for (var w = 0; w < MENTION_WITH_ATTACHED.length; w++) {
+      var withWord = MENTION_WITH_ATTACHED[w];
       if (after.indexOf(withWord) === 0) {
         var rest = after.charAt(withWord.length);
         if (rest === '' || !isMentionWordChar(rest) || /^[아야님씨]/.test(rest)) { return true; }
         if (withWord !== '이랑' && withWord !== '하고') { return true; }
       }
     }
-    /* 바로 붙은 호격: 팀장아 · 팀장님 · 팀장씨 · 솔라야 */
-    if (LEADER_CALL_ATTACHED.indexOf(first) !== -1) { return true; }
-    /* 바로 붙은 3인칭 조사: 팀장이 · 팀장은 · 팀장도 · 팀장의 · 팀장을 … */
-    if (LEADER_THIRD_PERSON_ATTACHED.indexOf(first) !== -1) { return false; }
+    /* 바로 붙은 호격: 제미니야 · 클로드님 · 지피티만 */
+    if (MENTION_CALL_ATTACHED.indexOf(first) !== -1) { return true; }
+    /* 바로 붙은 3인칭 조사: 제미니가 · 클로드는 · 클로드도 · 클로드의 · 클로드를 … */
+    if (MENTION_THIRD_PERSON_ATTACHED.indexOf(first) !== -1) {
+      var afterParticle = trimStr(after.slice(1));
+      /* 짧은 되묻기: "제미니는?" · "클로드는?" · "지피티는?" · "팀장은?" */
+      if (!afterParticle || /^[?.!~…]+$/.test(afterParticle)) { return true; }
+      /* "제미니는 어때?"처럼 이름을 직접 향해 묻는 말 */
+      if (!groupContext && MENTION_DIRECT_QUESTION_RE.test(afterParticle)) { return true; }
+      return false;
+    }
     /* 구두점/공백이 붙은 경우 */
-    if (/^[\s,.;:!?~…)\]}"']/.test(after)) {
-      var trimmed = after.replace(/^[\s,.;:!?~…)\]}"']+/, '');
-      if (!trimmed) { return true; }  /* "뭐해 팀장" · "팀장" */
-      if (!/^\s/.test(after)) { return true; }  /* "팀장,·팀장!·팀장?·팀장:" — 구두점이 바로 붙은 호칭 */
-      if (groupContext) { return false; }  /* "너희들/얘들아/다들 … 팀장 …" 3인칭 지칭 */
+    if (/^[\s,.;:!?~…)\]}""']/.test(after)) {
+      var trimmed = after.replace(/^[\s,.;:!?~…)\]}""']+/, '');
+      if (!trimmed) { return true; }  /* "뭐해 제미니" · "제미니" */
+      if (!/^\s/.test(after)) { return true; }  /* "제미니,·제미니!·제미니?·제미니:" — 구두점이 바로 붙은 호칭 */
+      if (groupContext) { return false; }  /* "너희들/얘들아/다들 … 제미니 …" 3인칭 지칭 */
       var nextWord = trimmed.split(/\s+/)[0] || '';
-      for (var t = 0; t < LEADER_THIRD_PERSON_WORDS.length; t++) {
-        if (nextWord.indexOf(LEADER_THIRD_PERSON_WORDS[t]) === 0) { return false; }
+      for (var x = 0; x < MENTION_EXCLUDE_WORDS.length; x++) {
+        if (nextWord.indexOf(MENTION_EXCLUDE_WORDS[x]) === 0) { return false; }  /* "팀장 빼고 다 말해" */
+      }
+      for (var t = 0; t < MENTION_THIRD_PERSON_WORDS.length; t++) {
+        if (nextWord.indexOf(MENTION_THIRD_PERSON_WORDS[t]) === 0) { return false; }  /* "클로드 말하는거 보여?" */
       }
       return true;
     }
     return false;
   }
-  function findLeaderCallIndex(text) {
-    var aliases = (CONFIG.mentionAliases && CONFIG.mentionAliases.leader) || [];
+  /* 별명이 단어 경계 안에서 '이름'으로 등장하는지(호격·3인칭 구분 없이) — 스마트 라우터 트리거 판단용.
+   * 모델명(gpt-6-luna, gemini-2.5-flash-lite)과 단어 중간(부팀장, chatgpt의 gpt)은 제외해요. */
+  function containsCharacterAlias(text) {
     var s = String(text == null ? '' : text);
-    var groupContext = LEADER_GROUP_CONTEXT_RE.test(s);
+    var aliases = CONFIG.mentionAliases || {};
+    var ids = Object.keys(aliases);
+    for (var i = 0; i < ids.length; i++) {
+      if (!CONFIG.characters[ids[i]]) { continue; }
+      var list = aliases[ids[i]] || [];
+      for (var a = 0; a < list.length; a++) {
+        var alias = trimStr(list[a]);
+        if (!alias) { continue; }
+        var isLatin = /^[a-z0-9]+$/i.test(alias);
+        var hay = isLatin ? s.toLowerCase() : s;
+        var needle = isLatin ? alias.toLowerCase() : alias;
+        var from = 0;
+        while (true) {
+          var idx = hay.indexOf(needle, from);
+          if (idx === -1) { break; }
+          from = idx + 1;
+          var prev = idx > 0 ? hay.charAt(idx - 1) : '';
+          var next = hay.charAt(idx + needle.length);
+          if (isMentionWordChar(prev)) { continue; }
+          if (/[A-Za-z0-9_-]/.test(next || '')) { continue; }
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  /* '@이름' 또는 '이름아/야/님/씨'처럼 확실한 호격이 붙었는지 */
+  function hasExplicitVocative(text) {
+    var s = String(text == null ? '' : text);
+    var aliases = CONFIG.mentionAliases || {};
+    var ids = Object.keys(aliases);
+    for (var i = 0; i < ids.length; i++) {
+      if (!CONFIG.characters[ids[i]]) { continue; }
+      var list = aliases[ids[i]] || [];
+      for (var a = 0; a < list.length; a++) {
+        var alias = trimStr(list[a]);
+        if (!alias) { continue; }
+        var isLatin = /^[a-z0-9]+$/i.test(alias);
+        var hay = isLatin ? s.toLowerCase() : s;
+        var needle = isLatin ? alias.toLowerCase() : alias;
+        var from = 0;
+        while (true) {
+          var idx = hay.indexOf(needle, from);
+          if (idx === -1) { break; }
+          from = idx + 1;
+          var prev = idx > 0 ? hay.charAt(idx - 1) : '';
+          var next = hay.charAt(idx + needle.length);
+          if (isMentionWordChar(prev)) { continue; }
+          if (isLatin && /[a-z0-9_]/.test(next || '')) { continue; }
+          if (prev === '@') { return true; }
+          if (/^[아야님씨]/.test(next || '')) { return true; }
+        }
+      }
+    }
+    return false;
+  }
+  function findMentionCallIndex(text, id) {
+    var aliases = (CONFIG.mentionAliases && CONFIG.mentionAliases[id]) || [];
+    var s = String(text == null ? '' : text);
+    var groupContext = MENTION_GROUP_CONTEXT_RE.test(s);
     var best = -1;
     for (var a = 0; a < aliases.length; a++) {
       var alias = trimStr(aliases[a]);
@@ -129,10 +180,10 @@
         var prev = idx > 0 ? hay.charAt(idx - 1) : '';
         var endIdx = idx + needle.length;
         var nextChar = hay.charAt(endIdx);
-        /* 단어 중간(부팀장, leaderboard)은 제외 */
+        /* 단어 중간(부팀장, chatgpt의 gpt, leaderboard)은 제외 */
         if (isMentionWordChar(prev)) { continue; }
         if (isLatin && /[a-z0-9_]/.test(nextChar || '')) { continue; }
-        if (!isLeaderDirectCall(hay.slice(endIdx), prev === '@', groupContext)) { continue; }
+        if (!isMentionDirectCall(hay.slice(endIdx), prev === '@', groupContext)) { continue; }
         if (best === -1 || idx < best) { best = idx; }
         break;
       }
@@ -147,20 +198,8 @@
     var found = [];
     Object.keys(aliases).forEach(function (id) {
       if (!CONFIG.characters[id]) { return; }
-      var list = aliases[id] || [];
-      if (id === 'leader') {
-        var leaderIdx = findLeaderCallIndex(s);
-        if (leaderIdx !== -1) { found.push({ id: id, index: leaderIdx }); }
-        return;
-      }
-      var best = -1;
-      for (var i = 0; i < list.length; i++) {
-        var alias = trimStr(list[i]);
-        if (!alias) { continue; }
-        var m = mentionRegexFor(alias).exec(s);
-        if (m && (best === -1 || m.index < best)) { best = m.index; }
-      }
-      if (best !== -1) { found.push({ id: id, index: best }); }
+      var idx = findMentionCallIndex(s, id);
+      if (idx !== -1) { found.push({ id: id, index: idx }); }
     });
     /* 여러 명을 부르면 메시지에 이름이 먼저 나온 순서로 반환해요(예: "팀장이랑 제미니" → ['leader','gemini']). */
     found.sort(function (a, b) { return a.index - b.index; });
@@ -175,6 +214,153 @@
   }
   function mentionToastText(ids) {
     return '🎯 ' + ids.map(mentionLabel).join(' · ') + '에게 답장 중';
+  }
+
+  /* ───────────────────────── v1.6.2 스마트 멘션 라우터(하이브리드) ─────────────────────────
+   * 1단계(규칙, 0원·0초): 확실한 호격/호출(@이름·이름아/야/님/씨/만·짧은 단독 호출)이나
+   *   이름이 전혀 없는 일반 문장, 가벼운 잡담(isSmallTalkMessage)은 LLM 없이 바로 처리해요.
+   * 2단계(초경량 LLM, 애매한 문장만): 이름이 등장했지만 확실한 호출이 아니거나(3인칭·서술),
+   *   "너희들/얘들아/다들/모두"와 이름이 함께 나오거나, "빼고·제외·말고·방금 말한·아까 말한·만 대답" 같은
+   *   문맥·부정·제외 표현이 있을 때만 라우터 모델에 물어봐요(최대 2.5초, temperature 0, max_tokens 40).
+   *   네트워크 오류·타임아웃·JSON 파싱 실패·빈 응답이면 조용히 1단계 규칙 결과로 폴백해 채팅이 절대 막히지 않아요. */
+  var SMART_ROUTER_CONTEXT_RE = /(빼고|제외|말고|방금\s*(?:한\s*말|말한|답변한|대답한|말씀)|아까\s*(?:한\s*말|말한|답변한|대답한|말씀)|만\s*(?:대답|답변|말해))/;
+  var SMART_ROUTER_GROUP_RE = /(너희들|얘들아|다들|모두)/;
+  var SMART_ROUTER_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 스마트 멘션 라우터예요. 사용자의 한 마디를 어느 캐릭터가 대답해야 할지 판단해요. ' +
+    '방에는 4명의 캐릭터가 있어요: gpt(지피티·챗지피티·gpt), claude(클로드·claude), gemini(제미나이·제미니·gemini), leader(팀장·솔라·leader). ' +
+    '규칙: ① 특정 캐릭터를 직접 부르거나 그 캐릭터에게만 말하면 그 id만 targets에 넣으세요. ' +
+    '② "팀장 빼고", "클로드 말고"처럼 특정 캐릭터를 제외하면 나머지 대화 상대 id들을 넣으세요. ' +
+    '③ 여러 명에게 의견을 물으면 그 id들을 넣으세요. ④ 누구도 특정하지 않았거나 모두에게 물으면 []로 두세요. ' +
+    '응답은 다른 설명 없이 {"targets": ["gpt"]} 형태의 JSON 하나만 출력하세요. targets에는 gpt, claude, gemini, leader 중 유효한 id만 넣으세요.';
+
+  function isSmartRouterEnabled() {
+    if (CONFIG.router && CONFIG.router.enabled === false) { return false; }
+    if (state.settings && state.settings.smartRouterEnabled === false) { return false; }
+    return true;
+  }
+
+  /* 2단계(LLM 라우터)가 필요한 애매한 문장인지 판단해요. 확실한 호격·이름 없는 문장·잡담은 false(LLM 0회). */
+  function needsSmartRouter(text) {
+    var s = String(text == null ? '' : text);
+    if (!trimStr(s)) { return false; }
+    if (isSmallTalkMessage(s)) { return false; }
+    if (SMART_ROUTER_CONTEXT_RE.test(s)) { return true; }
+    if (!containsCharacterAlias(s)) { return false; }
+    var mentioned = detectMentionedCharacters(s);
+    if (!mentioned.length) { return true; }  /* 이름은 있지만 확실한 호출이 아님(3인칭·서술 등) */
+    if (SMART_ROUTER_GROUP_RE.test(s) && !hasExplicitVocative(s)) { return true; }  /* 전체 호칭 + 이름 */
+    return false;
+  }
+
+  function buildSmartRouterMessages(text, activeIds) {
+    var ids = (activeIds && activeIds.length) ? activeIds : CONFIG.aiOrder.slice();
+    var roster = ['gpt', 'claude', 'gemini', 'leader'].map(function (id) {
+      var ch = CONFIG.characters[id];
+      var al = (CONFIG.mentionAliases && CONFIG.mentionAliases[id]) || [];
+      var active = ids.indexOf(id) !== -1 || id === 'leader';
+      return '- ' + id + ' (' + ((ch && ch.name) || id) + ' · 호칭: ' + al.join(', ') + ')' + (active ? '' : ' [지금 토글 OFF]');
+    });
+    var lines = [];
+    lines.push('■ 캐릭터 목록:\n' + roster.join('\n'));
+    var hist = state.messages.filter(function (m) {
+      return m.role !== 'system' && m.kind !== 'system' && m.kind !== 'error' && !m.streaming && trimStr(m.text || '') !== '';
+    }).slice(-3);
+    if (hist.length) {
+      var ctx = hist.map(function (m) {
+        var who = m.role === 'user' ? (CONFIG.user.name || '사용자')
+          : (m.kind === 'summary' || m.speaker === 'leader') ? '팀장'
+          : ((CONFIG.characters[m.speaker] && CONFIG.characters[m.speaker].name) || m.speaker || 'AI');
+        var t = String(m.text || '').replace(/\s+/g, ' ').trim();
+        if (t.length > 80) { t = t.slice(0, 80) + '…'; }
+        return '[' + who + '] ' + t;
+      });
+      lines.push('■ 최근 대화:\n' + ctx.join('\n'));
+    }
+    lines.push('■ 지금 사용자 문장:\n' + String(text || ''));
+    lines.push('■ 출력: {"targets": [...]} 형태의 JSON 하나만');
+    return [
+      { role: 'system', content: SMART_ROUTER_SYSTEM_PROMPT },
+      { role: 'user', content: lines.join('\n\n') }
+    ];
+  }
+
+  /* 라우터 응답에서 {"targets": [...]}만 꺼내 유효한 캐릭터 id(gpt/claude/gemini/leader)만 남겨요.
+   * JSON이 아니면 null(→ 규칙 폴백), JSON이지만 targets가 비었으면 [](→ 전체 경로). */
+  function parseRouterTargets(content) {
+    var raw = String(content == null ? '' : content);
+    var m = raw.match(/\{[\s\S]*\}/);
+    if (!m) { return null; }
+    var parsed;
+    try { parsed = JSON.parse(m[0]); } catch (e) { return null; }
+    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.targets)) { return null; }
+    var valid = [];
+    for (var i = 0; i < parsed.targets.length; i++) {
+      var id = String(parsed.targets[i] == null ? '' : parsed.targets[i]).trim().toLowerCase();
+      if (!CONFIG.characters[id]) { continue; }
+      if (valid.indexOf(id) === -1) { valid.push(id); }
+    }
+    return valid;
+  }
+
+  /* 초경량 LLM 라우터 호출(비스트리밍 JSON, temperature 0, max_tokens 40, 최대 timeoutMs).
+   * 성공 시 id 배열(빈 배열 가능), 실패·타임아웃 시 null을 돌려줘요. */
+  function callSmartRouter(text, activeIds) {
+    var apiKey = trimStr(state.settings && state.settings.apiKey);
+    if (!apiKey) { return Promise.resolve(null); }
+    var rcfg = CONFIG.router || {};
+    var timeoutMs = rcfg.timeoutMs || 2500;
+    var controller = new AbortController();
+    var timerId = null;
+    var timeoutPromise = new Promise(function (resolve) {
+      timerId = setTimeout(function () {
+        try { controller.abort(); } catch (e) { /* ignore */ }
+        resolve(null);
+      }, timeoutMs);
+    });
+    var body = {
+      model: rcfg.model,
+      messages: buildSmartRouterMessages(text, activeIds),
+      max_tokens: rcfg.maxTokens || 40,
+      temperature: 0,
+      stream: false
+    };
+    var requestPromise = fetch(CONFIG.openRouter.chatUrl, {
+      method: 'POST',
+      headers: buildHeaders(apiKey),
+      body: JSON.stringify(body),
+      signal: controller.signal
+    }).then(function (res) {
+      if (!res || !res.ok) { return null; }
+      return res.json().then(function (data) {
+        if (!data || (data.error && !(data.choices && data.choices.length))) { return null; }
+        var ch = data.choices && data.choices[0];
+        var content = ch && ch.message ? ch.message.content : '';
+        if (Array.isArray(content)) {
+          content = content.map(function (p) { return (p && typeof p.text === 'string') ? p.text : ''; }).join('');
+        }
+        return parseRouterTargets(content);
+      }).catch(function () { return null; });
+    }).catch(function () { return null; });
+    return Promise.race([requestPromise, timeoutPromise]).then(function (result) {
+      if (timerId != null) { clearTimeout(timerId); }
+      return (result === null || typeof result === 'undefined') ? null : result;
+    }, function () {
+      if (timerId != null) { clearTimeout(timerId); }
+      return null;
+    });
+  }
+
+  /* 하이브리드 라우팅: 1단계 규칙 → (애매한 문장 + 라우터 ON일 때만) 2단계 LLM → 실패 시 규칙 폴백.
+   * 돌려주는 값: { mentioned: [id...], source: 'rule' | 'llm' | 'rule-fallback' } */
+  async function resolveRoutingWithHybrid(text, activeIds) {
+    var ruleMentioned = detectMentionedCharacters(text);
+    if (!needsSmartRouter(text) || !isSmartRouterEnabled()) {
+      return { mentioned: ruleMentioned, source: 'rule' };
+    }
+    var routed = await callSmartRouter(text, activeIds);
+    if (routed === null) {
+      return { mentioned: ruleMentioned, source: 'rule-fallback' };
+    }
+    return { mentioned: routed, source: 'llm' };
   }
 
   function isCoarsePointer() {
@@ -237,7 +423,9 @@
       sharedBriefEnabled: false,
       sharedBriefText: '',
       /* v1.5.1 👑 팀장 지휘 모드 — 기본 ON(true). 저장된 값이 없으면 ON으로 동작해요. */
-      leaderDelegateEnabled: CONFIG.defaultLeaderDelegateEnabled !== false
+      leaderDelegateEnabled: CONFIG.defaultLeaderDelegateEnabled !== false,
+      /* v1.6.2 스마트 멘션 라우터 — 기본 ON(CONFIG.router.enabled). 저장된 값이 없으면 ON으로 동작해요. */
+      smartRouterEnabled: !(CONFIG.router && CONFIG.router.enabled === false)
     };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
@@ -264,6 +452,8 @@
       if (typeof stored.sharedBriefText === 'string') { out.sharedBriefText = stored.sharedBriefText; }
       /* v1.5.1 팀장 지휘 모드: 저장된 boolean이 있으면 그대로 따르고, 없으면 기본 ON(true). */
       if (typeof stored.leaderDelegateEnabled === 'boolean') { out.leaderDelegateEnabled = stored.leaderDelegateEnabled; }
+      /* v1.6.2 스마트 멘션 라우터: 저장된 boolean이 있으면 따르고, 없으면 기본 ON(true). */
+      if (typeof stored.smartRouterEnabled === 'boolean') { out.smartRouterEnabled = stored.smartRouterEnabled; }
     }
     return out;
   }
@@ -2044,8 +2234,19 @@
      * 호출된 AI의 토글이 꺼져 있어도 토글 상태는 바꾸지 않고 1회만 응답해요.
      * 아무도 부르지 않았으면 기존처럼 켜져 있는 AI 전원이 답변해요.
      * v1.4.4: '팀장'도 멘션 대상이에요. 팀장을 직접 부르면(mentioned에 leader 포함)
-     * 다른 AI는 부른 경우에만 답하고, 팀장은 자동 총괄이 아닌 직접 대화로 답해요. */
-    var mentioned = detectMentionedCharacters(text);
+     * 다른 AI는 부른 경우에만 답하고, 팀장은 자동 총괄이 아닌 직접 대화로 답해요.
+     * v1.6.2: 하이브리드 라우터 — 1단계 규칙으로 확실히 정해지면 0원으로 바로,
+     * 애매한 문장만 초경량 LLM 라우터에 한 번 더 물어봐요(실패·타임아웃 시 규칙 결과로 조용히 폴백). */
+    state.busy = true;
+    updateBusyUI();
+    var routed;
+    try {
+      routed = await resolveRoutingWithHybrid(text, selected);
+    } finally {
+      state.busy = false;
+      updateBusyUI();
+    }
+    var mentioned = routed.mentioned;
     var leaderDirect = mentioned.indexOf('leader') !== -1;
     var targets;
     if (mentioned.length > 0) {
@@ -2074,7 +2275,7 @@
     if (leaderDirect) {
       await runLeaderMentionPipeline(targets, userMsg);
     } else {
-      await runChatPipeline(targets, userMsg);
+      await runChatPipeline(targets, userMsg, mentioned);
     }
   }
 
@@ -2085,11 +2286,12 @@
    * - 토론(1/3/5/10/15회 선택형)은 이 파이프라인을 타지 않음(별도 runDebate 경로)
    * - 팀장을 직접 부른 턴은 handleSend에서 runLeaderMentionPipeline으로 빠지므로 여기 오지 않음
    * v1.5.2: 가벼운 인사·초단문 잡담(isSmallTalkMessage)은 여기서 걸러 0원 fast-path로 바로 3명 답변만 해요. */
-  function isLeaderDelegateTurn(selectedIds, userMsg) {
+  function isLeaderDelegateTurn(selectedIds, userMsg, mentionedOverride) {
     if (!state.settings || state.settings.leaderDelegateEnabled !== true) { return false; }
     if (!selectedIds || selectedIds.length < 2) { return false; }
     var text = (userMsg && userMsg.text) || '';
-    var mentioned = detectMentionedCharacters(text);
+    /* v1.6.2: 하이브리드 라우터가 정한 이번 턴 멘션 결과(라우터 LLM 결과 포함)를 우선 사용해요. */
+    var mentioned = mentionedOverride || detectMentionedCharacters(text);
     if (mentioned.length > 0) { return false; }
     return true;
   }
@@ -2130,7 +2332,7 @@
     return false;
   }
 
-  async function runChatPipeline(selectedIds, userMsg) {
+  async function runChatPipeline(selectedIds, userMsg, mentionedOverride) {
     state.busy = true;
     updateBusyUI();
     var results = {};
@@ -2139,7 +2341,7 @@
        * v1.5.2: 가벼운 인사·초단문 잡담(isSmallTalkMessage)이면 팀장 배정·자동 총괄을 모두 건너뛰고 3명이 바로 자연스럽게 답해요(0원 fast-path).
        * v1.5.2: 팀장이 {"skip": true}를 돌려주면 지시 말풍선 없이 팀원 답변만 진행하고 총괄도 생략해요.
        * 배정 실패(JSON 파싱 실패·네트워크 오류) 시에는 dispatch 없이 기존 일반 채팅 파이프라인으로 조용히 폴백해요. */
-      var delegateTurn = isLeaderDelegateTurn(selectedIds, userMsg);
+      var delegateTurn = isLeaderDelegateTurn(selectedIds, userMsg, mentionedOverride);
       var smallTalk = delegateTurn && isSmallTalkMessage(userMsg && userMsg.text);
       var dispatch = null;
       var dispatchSkipped = false;
@@ -3193,6 +3395,9 @@
     /* v1.5.1 👑 팀장 지휘 모드 토글 */
     var delegateToggleEl = $('settingsLeaderDelegateEnabled');
     if (delegateToggleEl) { delegateToggleEl.checked = state.settings.leaderDelegateEnabled === true; }
+    /* v1.6.2 🧭 스마트 멘션 라우터 토글 (기본 ON) */
+    var routerToggleEl = $('settingsSmartRouterEnabled');
+    if (routerToggleEl) { routerToggleEl.checked = state.settings.smartRouterEnabled !== false; }
     $('keyStatus').hidden = true;
     $('keyStatus').textContent = '';
     $('keyStatus').className = 'key-status';
@@ -3245,6 +3450,9 @@
     /* v1.5.1 👑 팀장 지휘 모드: 체크박스 상태 저장 (기본 ON) */
     var delegateToggleEl = $('settingsLeaderDelegateEnabled');
     state.settings.leaderDelegateEnabled = delegateToggleEl ? delegateToggleEl.checked === true : true;
+    /* v1.6.2 🧭 스마트 멘션 라우터: 체크박스 상태 저장 (기본 ON) */
+    var routerToggleEl = $('settingsSmartRouterEnabled');
+    state.settings.smartRouterEnabled = routerToggleEl ? routerToggleEl.checked === true : true;
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -3517,6 +3725,11 @@
     window.__AI_OFFICE_TEST__.AppError = AppError;
     window.__AI_OFFICE_TEST__.stripNamePrefix = stripNamePrefix;
     window.__AI_OFFICE_TEST__.detectMentionedCharacters = detectMentionedCharacters;
+    window.__AI_OFFICE_TEST__.needsSmartRouter = needsSmartRouter;
+    window.__AI_OFFICE_TEST__.resolveRoutingWithHybrid = resolveRoutingWithHybrid;
+    window.__AI_OFFICE_TEST__.parseRouterTargets = parseRouterTargets;
+    window.__AI_OFFICE_TEST__.isSmartRouterEnabled = isSmartRouterEnabled;
+    window.__AI_OFFICE_TEST__.containsCharacterAlias = containsCharacterAlias;
     window.__AI_OFFICE_TEST__.buildLeaderDirectMessages = buildLeaderDirectMessages;
     window.__AI_OFFICE_TEST__.LEADER_DIRECT_SYSTEM_PROMPT = LEADER_DIRECT_SYSTEM_PROMPT;
     window.__AI_OFFICE_TEST__.mentionLabel = mentionLabel;

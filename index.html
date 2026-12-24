@@ -167,6 +167,16 @@
           <p class="settings-note">ON이면 팀장이 짧은 한 마디와 가벼운 관점 힌트를 먼저 건네고, 답변이 모이면 최종 보고해요. 가벼운 인사·잡담은 건너뛰어요. (1명 멘션·토론 모드는 제외)</p>
         </section>
 
+        <section class="settings-section" id="smartRouterSection">
+          <h3>🧭 스마트 멘션 라우터</h3>
+          <label class="switch-row" for="settingsSmartRouterEnabled">
+            <input type="checkbox" id="settingsSmartRouterEnabled" class="switch-input">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-text">애매한 멘션만 초경량 AI가 한 번 더 판단해요 <b>ON/OFF</b></span>
+          </label>
+          <p class="settings-note">ON이면 “팀장 빼고 다 말해”, “너희들 제미니는 어떻게 생각해?”처럼 누구에게 말하는지 애매한 문장만 초경량 모델(최대 2.5초)에 물어봐요. 확실한 호출(@이름·이름아)과 이름 없는 일반 문장·가벼운 잡담은 LLM 호출 없이 0원으로 처리하고, 시간이 오래 걸리거나 실패하면 규칙 결과로 조용히 넘어가요.</p>
+        </section>
+
         <section class="settings-section" id="toneSection">
           <h3>🗣️ 말투</h3>
           <label class="field"><span>🗣️ 기본 말투 (전체)</span>
