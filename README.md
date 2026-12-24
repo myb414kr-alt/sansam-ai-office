@@ -2,7 +2,7 @@
 
 지피티(GPT) · 클로드(Claude) · 제미나이(Gemini)가 원탁 회의실 한 곳에 둘러앉아 **순서대로 이어서** 답하고(기본은 순차·릴레이, 설정에서 동시로 전환),
 **⚔️ 토론**으로 서로 다른 시각을 나누며, **🎩 팀장**이 마지막에 한 줄로 정리해 주는
-모바일 우선 웹앱(PWA) + Capacitor Android 앱이에요. (v1.6.6)
+모바일 우선 웹앱(PWA) + Capacitor Android 앱이에요. (v1.6.7)
 
 - 📌 **공통 배경지식 (프로젝트 브리프)** — ⚙️ 설정 → **📌 공통 배경지식**에서 스위치를 **ON**하고 게임 기획서·개발 현황·플레이 리포트 같은 글을 넣으면, 지피티·클로드·제미나이·팀장(총괄 요약·직접 대화) **모든 AI의 시스템 프롬프트**에 그 내용이 들어가요. **OFF**이거나 비어 있으면 프롬프트에 아무것도 붙지 않아요(일반 잡담과 똑같이 토큰 0원). 글자수 제한 없이 원문 그대로 저장되고, 켜져 있는 동안 상단에 **`📌 배경지식 ON`** 배지가 떠서 까먹지 않게 해 줘요(누르면 설정으로 바로 이동).
 - ⭕ **원탁 회의실 하나로 고정** — 미니어처 3D 사무실 디오라마의 둥근 원탁에 파스텔 헤드셋을 쓴 민트 토끼 지피티 · 코랄 곰 클로드 · 라벤더 고양이 제미나이가 노트북을 펼치고 모여 있어요. (v1.6.0 최종 확정 아트워크 · 표정 3종)
@@ -53,7 +53,7 @@ python3 -m http.server 5173
 
 ```
 index.html · css/style.css · js/config.js · js/app.js
-assets/scenes/meeting.jpg · meeting-thinking.jpg · meeting-talking.jpg · assets/avatars/*.jpg · assets/icons/*
+assets/scenes/meeting.jpg · meeting-thinking.jpg · meeting-talking.jpg · meeting-idle.mp4 · meeting-idle.webm · assets/avatars/*.jpg · assets/icons/*
 manifest.json · sw.js
 package.json · capacitor.config.json · scripts/build-capacitor-web.mjs
 .github/workflows/build-apk.yml · README-APK.md
@@ -61,6 +61,7 @@ package.json · capacitor.config.json · scripts/build-capacitor-web.mjs
 
 ## 버전 기록
 
+- **v1.6.7** — 🎬 **Opera 호환 WebM(VP9) 대기 영상 추가**: `assets/scenes/meeting-idle.webm`(1100×620 · VP9 yuv420p · 오디오 제거 · 6초 무한 루프 · ~266KB)을 추가하고 `#roomIdleVideo`를 `<source>` 2개 구조로 바꿨어요 — Opera·Chrome·Firefox는 가벼운 `video/webm`(VP9)을 먼저 고르고, iOS Safari는 `video/mp4`(H.264)를 자동 선택해요. `sw.js`는 `CACHE_NAME`을 `roundtable-shell-v1.6.7`로 올리고 Range·`.mp4`·`.webm` 요청을 모두 캐시 없이 브라우저가 네트워크로 직접 받게 했어요(`meeting-idle.webm`은 `APP_SHELL` 프리캐시 제외).
 - **v1.6.6** — 🩹 **대기 영상 재생 버그 수정 (`sw.js` HTTP 206 Range + `play()` 영구 숨김)**: ① `sw.js` — `CACHE_NAME`을 `roundtable-shell-v1.6.6`으로 올리고(이전 캐시 자동 삭제) `APP_SHELL`에서 `./assets/scenes/meeting-idle.mp4`를 빼고, `fetch` 핸들러 맨 앞(캐시 조회 전)에 `if (req.headers.get('range') || /\.mp4(\?|$)/i.test(url.pathname)) { return; }`를 추가해 영상·Range 요청은 브라우저가 네트워크로 직접 HTTP 206을 처리해요. ② `js/app.js` `setupIdleVideo` — `v.muted = true; v.defaultMuted = true; v.playsInline = true; v.loop = true;` JS 속성과 `muted`·`playsinline`·`webkit-playsinline` 속성을 함께 설정해 모바일/웹뷰 자동재생을 통과시켜요. ③ `syncIdleVideo` — `v.play()` 거부 시 `idleVideoState.failed = true`로 영구 숨김하지 않고 영상을 그대로 보이게 둔 채 첫 사용자 제스처(`pointerdown`/`touchstart`/`click`, `{ once: true, passive: true }`)에서 다시 `play()`를 시도해요. 실제 미디어 `error` 이벤트(디코드 실패·404)일 때만 `failIdleVideo()`로 정지 `meeting.jpg` 폴백. 캐시 이름 `roundtable-shell-v1.6.6`.
 - **v1.6.5** — 💬 **1:1 대화 연속성 라우터**: `팀장아` → `너 재밌는 얘기좀해봐`처럼 1:1 대화가 이어질 때 라우터가 호출되지 않아 3명이 전부 답하던 버그를 고쳤어요. `needsSmartRouter(text, recentMessages)`가 ① **2인칭 단수 대명사**(`너·너는·너가·니가·네가·넌·너도·너만·너한테·니·네·그쪽`, 복수형 `너희·너희들·너네`는 제외)와 ② **직전 턴 1명 단독 응답 직후**의 후속 메시지(잡담·전체 호출어 제외)를 감지하면 `true`를 돌려줘요. 라우터 프롬프트에는 "직전에 한 명이 단독으로 대답했고 2인칭·후속 질문이면 그 직전 발화자를 최우선 후보로, `다들`·`너희들`이나 `김치볶음밥 만드는법` 같은 완전히 다른 새 주제면 `[]`" 힌트를 추가했어요. 확실한 호격(`@제미니`·`클로드야`·`팀장아`), 잡담, 라우터 OFF는 그대로 LLM 0회예요. 👤 **팀장 유체이탈 방지**: 팀장 지휘(`dispatch`) 프롬프트에 "당신 자신이 바로 팀장입니다. 스스로를 제3자처럼 '팀장 없는 틈에' 식으로 말하지 마세요."를 추가해 `팀장은 말이 없네?` 같은 말에 팀장이 자기 자신을 없는 사람처럼 말하던 버그를 막았어요.  🎬 **대기 중 무한 루프 영상**: `assets/scenes/meeting-idle.mp4`(1100×620 · H.264 yuv420p · 오디오 제거 · faststart · ~220KB)를 `#roomIdleVideo`로 넣어 대기 중 계속 재생, thinking/talking 오버레이는 영상 위로 0.35s 크로스페이드, reduced-motion이면 숨김+pause, 백그라운드에서 pause·복귀 시 play, 실패 시 조용히 정지 이미지 폴백, 영상 재생 중엔 랜덤 idle 깜짝 타이머 끔, `sw.js` 프리캐시 포함. 📖 **가독성 3종 세트**: 말풍선 줄간격 1.7 + 문단·리스트 간격 확대 + 패딩 여유, ⚙️ 설정 → **🔤 글자 크기** 3단계(작게 13.5px / 보통 15px 기본 / 크게 16.5px, 선택 즉시 반영·저장·재로드 복원, `--msg-font-size` CSS 변수), 모든 AI 프롬프트에 "모바일 화면에서 읽기 편하게 한 문단은 2~3문장 이내로 짧게 끊고, 항목이 여러 개면 빈 줄이나 줄바꿈으로 구분해 쓰세요." 가독성 지시 1줄.캐시 이름 `roundtable-shell-v1.6.5`.
 - **v1.6.4** — 🧹 **토론 팀장 총괄은 마지막 라운드에만**: ⚔️ 토론 모드에서 팀장 총괄(`kind: 'summary'`)을 매 라운드(1~N)마다 부르던 것을 **마지막 라운드(`R === N`)에만 1회** 실행하도록 바꿨어요. `R < N` 중간 라운드에서는 팀장 호출이 0회라 3명이 자연스럽게 주고받고, 마지막 라운드에 팀장이 최종 완성본으로 딱 정리해요. 비토론(일반 대화)에서는 기존 규칙(2명 이상 답변 + 팀장 ON) 그대로예요. 🙈 **`📌 참고 관점` 말풍선 숨김**: 팀장 지휘 모드의 `힌트` 말풍선에서 `📌 참고 관점` 블록(지피티/클로드/제미나이 관점 리스트)을 빼고 **팀장의 도입 한 줄만** 보이게 정리했어요. 관점 힌트(`tasks`)는 각 AI 프롬프트(`■ 팀장 제안 관점 (참고용)`)와 내부 대화 맥락에 100% 그대로 전달되며, 도입 한 줄조차 비어 있으면 빈 말풍선을 띄우지 않고 건너뛰어요. 캐시 이름 `roundtable-shell-v1.6.4`.
