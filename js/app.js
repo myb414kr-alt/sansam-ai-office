@@ -3,7 +3,7 @@
  * - 지피티 / 클로드 / 제미나이 응답: 기본은 순차(릴레이·매번 랜덤 순서) — 직전 AI 답변까지
  *   컨텍스트에 새로 넣어 이어받게 함. 설정에서 병렬(동시)로 전환 가능
  * - 토론(랜덤 발화 순서 · 기본 자유 토론 / 설정에서 찬반 역할 배정), 팀장 총괄(1회)
- * - 최근 60건 대화 localStorage 저장, 이미지 첨부/생성(800px JPEG 압축)
+ * - 최근 300건 대화 localStorage 저장(본문 글자수 자르기 없음), 이미지 첨부/생성(800px JPEG 압축)
  */
 (function () {
   'use strict';
@@ -263,6 +263,8 @@
     } catch (e) { /* ignore */ }
   }
 
+  /* v1.4.6: 저장 한도(CONFIG.maxMessages = 300)까지 메시지를 원문 그대로 복원해요.
+   * 본문(.text)은 글자수로 자르지 않아요. 300건을 넘는 옛 대화만 가장 오래된 것부터 정리해요. */
   function loadMessages() {
     var arr = null;
     try { arr = JSON.parse(localStorage.getItem(CONFIG.storage.messages) || 'null'); } catch (e) { arr = null; }
@@ -279,29 +281,56 @@
     return out;
   }
 
+  /* v1.4.6: 저장 한도(300건) 안에서는 메시지 본문을 글자수로 자르지 않고 원문 그대로 저장해요.
+   * 저장 용량(QuotaExceededError)이 실제로 부족할 때만 ① 가장 오래된 이미지부터 비우고
+   * ② 그래도 부족하면 가장 오래된 메시지부터 약 10%씩 조금씩 덜어내며 저장하고,
+   * 토스트로 안내해요. 정상 용량에서는 오래된 대화를 절대 버리지 않아요. */
+  var lastQuotaToastAt = 0;
+  function notifyQuota(message) {
+    var now = Date.now();
+    if (lastQuotaToastAt && (now - lastQuotaToastAt) < 30000) { return; }
+    lastQuotaToastAt = now || 1;
+    toast(message);
+  }
   function saveMessages() {
     var list = state.messages.slice(-CONFIG.maxMessages);
+    var trimmed = 0;
+    var droppedImages = 0;
     var attempt;
-    for (attempt = 0; attempt < 6; attempt++) {
+    for (attempt = 0; attempt < 400; attempt++) {
       try {
         localStorage.setItem(CONFIG.storage.messages, JSON.stringify(list));
-        return;
+        if (trimmed > 0) {
+          notifyQuota('저장 공간이 부족해 가장 오래된 대화 ' + trimmed + '건은 기기에 저장하지 못했어요. (화면에는 남아 있어요)');
+        } else if (droppedImages > 0) {
+          notifyQuota('저장 공간이 부족해 오래된 사진 첨부 ' + droppedImages + '개를 저장에서 비웠어요. (글은 그대로 남아 있어요)');
+        }
+        return true;
       } catch (e) {
-        // 용량 초과 → 가장 오래된 이미지부터 비워서 다시 시도
+        // 1) 용량 초과 → 가장 오래된 이미지부터 비워서 다시 시도
         var stripped = false;
         var i;
         for (i = 0; i < list.length; i++) {
           if (list[i] && list[i].image) {
             list[i] = Object.assign({}, list[i], { image: '', imageDropped: true });
             stripped = true;
+            droppedImages++;
             break;
           }
         }
-        if (!stripped) {
-          if (list.length > 20) { list = list.slice(-20); } else { return; }
+        if (stripped) { continue; }
+        // 2) 이미지도 없이 용량이 부족하면 가장 오래된 메시지부터 조금씩(약 10%) 정리
+        if (list.length <= 1) {
+          notifyQuota('저장 공간이 부족해 대화를 기기에 저장하지 못했어요. 🗑️ 초기화로 오래된 대화를 지워 주세요.');
+          return false;
         }
+        var drop = Math.max(1, Math.min(15, Math.floor(list.length / 10)));
+        list = list.slice(drop);
+        trimmed += drop;
       }
     }
+    notifyQuota('저장 공간이 부족해 대화를 기기에 저장하지 못했어요. 🗑️ 초기화로 오래된 대화를 지워 주세요.');
+    return false;
   }
 
   function trimOldMessages() {
@@ -2811,6 +2840,8 @@
     window.__AI_OFFICE_TEST__.streamChat = streamChat;
     window.__AI_OFFICE_TEST__.toggleAllCharacters = toggleAllCharacters;
     window.__AI_OFFICE_TEST__.state = state;
+    window.__AI_OFFICE_TEST__.saveMessages = saveMessages;
+    window.__AI_OFFICE_TEST__.loadMessages = loadMessages;
     window.__AI_OFFICE_TEST__.startAutoDebate = startAutoDebate;
     window.__AI_OFFICE_TEST__.stopAutoDebate = stopAutoDebate;
     window.__AI_OFFICE_TEST__.shuffle = shuffle;

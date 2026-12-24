@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.4.5',
+    version: '1.4.6',
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */
@@ -98,7 +98,9 @@
     defaultScene: 'meeting',
     maxTokens: 2400,
     leaderMaxTokens: 1200,
-    maxMessages: 60,
+    /* v1.4.6: 최근 300건 대화 저장 — 15라운드 무제한 토론(라운드당 시스템 1 + 발언 3 + 팀장 총괄 1 = 5건, 총 ~75건)이
+     * 1라운드부터 끝까지 온전히 남아요. 300건이면 15라운드 풀 토론 4회분까지 보존할 수 있어요. */
+    maxMessages: 300,
     autoDebate: {
       maxRounds: 15,
       delayMs: 1800
