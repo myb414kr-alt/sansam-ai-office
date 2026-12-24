@@ -1679,11 +1679,13 @@
     var results = {};
     try {
       await runCharactersChat(selectedIds, results);
+      /* v1.4.5: 자동 팀장 총괄은 이번 턴에 2명 이상 답변했을 때만 실행해요.
+       * 1명만 답변한 턴(1명 멘션 호출, AI 토글이 1명만 ON)에는 불필요한 총괄을 붙이지 않아요. */
       if (state.ui.leader) {
         var okIds = selectedIds.filter(function (id) {
           return results[id] && results[id].ok && results[id].text;
         });
-        if (okIds.length > 0) {
+        if (okIds.length >= 2) {
           var answers = okIds.map(function (id) { return { speaker: id, text: results[id].text }; });
           await runLeaderSummary({ question: userMsg.text || '', answers: answers, kind: 'summary' });
         }
@@ -1899,10 +1901,12 @@
       lines.push('[' + (ch ? ch.name : a.speaker) + '] ' + a.text);
     });
     var instruction;
+    /* v1.4.5: 팀장 총괄이 다른 AI를 깎아내리거나 자기 말만 따르라고 하지 않도록 객관 요약 원칙을 1줄 추가해요. */
+    var objectiveRule = '답변을 객관적으로만 요약하고, 다른 AI를 무시하거나 \'팀장만 따르라\'고 하지 마세요.';
     if (opts.kind === 'debate') {
-      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
+      instruction = '지금은 토론 마무리 시간이에요. 아래 토론 내용을 종합해서 최종 결론을 한 줄(1~2문장)로 정리해 주세요. ' + objectiveRule + ' 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     } else {
-      instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요. 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
+      instruction = '아래 AI들의 답변을 종합해서 사용자에게 줄 결론을 한 줄(1~2문장)로 정리해 주세요. 답변이 갈리면 어느 쪽이 어떤 상황에 맞는지도 짧게만 말해 주세요. ' + objectiveRule + ' 시스템의 말투 지시에 적힌 말투로, [팀장] 같은 이름 접두어 없이 바로 결론만 말해 주세요.';
     }
     var apiMessages = [
       { role: 'system', content: buildSystemPrompt('leader') },
@@ -2149,7 +2153,8 @@
     roundStatements.forEach(function (s) {
       ctx.latest[s.speaker] = { text: s.text };
     });
-    if (state.ui.leader && roundStatements.length > 0) {
+    /* v1.4.5: 토론 자동 총괄도 이번 라운드에 2명 이상 발언했을 때만 실행해요. */
+    if (state.ui.leader && roundStatements.length >= 2) {
       var answers = roundStatements.map(function (s) { return { speaker: s.speaker, text: s.text }; });
       await runLeaderSummary({
         question: ctx.lastUser && ctx.lastUser.text ? ctx.lastUser.text : '',
