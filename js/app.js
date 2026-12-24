@@ -148,7 +148,11 @@
       replyMode: CONFIG.defaultReplyMode === 'parallel' ? 'parallel' : 'sequential',
       debateStyle: CONFIG.defaultDebateStyle === 'roles' ? 'roles' : 'free',
       globalTone: CONFIG.defaultGlobalTone || 'polite',
-      charTones: { gpt: CONFIG.defaultCharTone || 'follow', claude: CONFIG.defaultCharTone || 'follow', gemini: CONFIG.defaultCharTone || 'follow', leader: CONFIG.defaultCharTone || 'follow' }
+      charTones: { gpt: CONFIG.defaultCharTone || 'follow', claude: CONFIG.defaultCharTone || 'follow', gemini: CONFIG.defaultCharTone || 'follow', leader: CONFIG.defaultCharTone || 'follow' },
+      /* v1.5.0 공통 배경지식 — 기본 OFF, 빈 텍스트. 켜고 내용을 넣은 두 조건이 모두 맞을 때만
+       * 모든 AI의 시스템 프롬프트에 붙어요. 글자수 자르기 없이 원문 그대로 저장해요. */
+      sharedBriefEnabled: false,
+      sharedBriefText: ''
     };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
@@ -169,6 +173,10 @@
           if (v === 'follow' || isValidToneKey(v)) { out.charTones[k] = v; }
         });
       }
+      /* v1.5.0 공통 배경지식: 저장된 값이 없으면 OFF(false)/빈 텍스트로 동작해요.
+       * 본문은 자르지 않고 원문 그대로 복원해요. */
+      if (stored.sharedBriefEnabled === true) { out.sharedBriefEnabled = true; }
+      if (typeof stored.sharedBriefText === 'string') { out.sharedBriefText = stored.sharedBriefText; }
     }
     return out;
   }
@@ -203,8 +211,24 @@
     return own !== 'follow' ? own : getGlobalTone();
   }
 
-  /* 캐릭터의 기본 프롬프트 + 선택된 말투 지시(최우선). 기본 프롬프트에는 말투 고정 지시가 없어서
-   * 어떤 말투를 골라도(사극·반말·전라도 사투리 등) 충돌하지 않아요. */
+  /* ───────────────────────── v1.5.0 공통 배경지식 ─────────────────────────
+   * 설정에서 ON이고 내용이 비어 있지 않을 때만 모든 AI(gpt·claude·gemini·팀장 요약·팀장 직접 대화)의
+   * 시스템 프롬프트에 붙는 블록이에요. OFF이거나 빈 텍스트면 '' → 프롬프트에 아무것도 추가되지 않아요. */
+  var SHARED_BRIEF_HEADER = '■ 공통 배경지식 (모든 AI가 공유하는 현재 프로젝트·상황 정보)';
+  function getSharedBriefBlock() {
+    var s = state.settings;
+    if (!s || s.sharedBriefEnabled !== true) { return ''; }
+    var brief = trimStr(s.sharedBriefText || '');
+    if (!brief) { return ''; }
+    return SHARED_BRIEF_HEADER + '\n' + brief;
+  }
+
+  function isSharedBriefActive() {
+    return getSharedBriefBlock() !== '';
+  }
+
+  /* 캐릭터의 기본 프롬프트 + 선택된 말투 지시(최우선) + (켜져 있으면) 공통 배경지식.
+   * 모든 AI 호출이 buildSystemPrompt를 거치므로 어느 경로든 일관되게 반영돼요. */
   function buildSystemPrompt(charId, baseOverride) {
     var ch = CONFIG.characters[charId];
     var base = baseOverride != null ? baseOverride : (ch ? ch.systemPrompt : '');
@@ -213,7 +237,10 @@
     var toneLine = '■ 말투 지시 (최우선): ' + preset.instruction +
       ' 위의 일반 안내보다 이 말투 지시를 우선해서 답변 전체를 이 말투로 써 주세요.' +
       ' 어떤 말투를 골라도 답변 맨 앞에 [이름] 같은 대괄호 이름 접두어는 붙이지 마세요.';
-    return base ? (base + '\n\n' + toneLine) : toneLine;
+    var prompt = base ? (base + '\n\n' + toneLine) : toneLine;
+    var briefBlock = getSharedBriefBlock();
+    if (briefBlock) { prompt += '\n\n' + briefBlock; }
+    return prompt;
   }
 
   function getReplyMode() {
@@ -648,6 +675,21 @@
     updateModeUI();
   }
 
+  /* v1.5.0 공통 배경지식 활성화 배지: ON + 내용이 비어 있지 않을 때만 상단에 표시해요. */
+  function updateSharedBriefBadge() {
+    var badge = $('briefBadge');
+    if (!badge) { return; }
+    badge.hidden = !isSharedBriefActive();
+  }
+
+  /* 설정 모달의 실시간 글자수 표시 (0자) — 자르지 않고 전체 길이를 그대로 세요. */
+  function updateBriefCount() {
+    var ta = $('settingsBriefText');
+    var count = $('settingsBriefCount');
+    if (!ta || !count) { return; }
+    count.textContent = String(ta.value || '').length + '자';
+  }
+
   function updateModeUI() {
     var composer = $('composer');
     var input = $('input');
@@ -658,6 +700,7 @@
       composer.classList.remove('image-mode');
       input.placeholder = '메시지나 링크를 입력하세요…';
     }
+    updateSharedBriefBadge();
   }
 
   function toggleCharacter(id) {
@@ -2550,6 +2593,12 @@
     $('settingsModelImage').value = state.settings.models.image || '';
     $('settingsReplyMode').value = getReplyMode();
     $('settingsDebateStyle').value = getDebateStyle();
+    /* v1.5.0 공통 배경지식: 저장된 ON/OFF와 원문을 그대로 폼에 다시 채워요. */
+    var briefToggleEl = $('settingsBriefEnabled');
+    if (briefToggleEl) { briefToggleEl.checked = state.settings.sharedBriefEnabled === true; }
+    var briefTextEl = $('settingsBriefText');
+    if (briefTextEl) { briefTextEl.value = state.settings.sharedBriefText || ''; }
+    updateBriefCount();
     $('keyStatus').hidden = true;
     $('keyStatus').textContent = '';
     $('keyStatus').className = 'key-status';
@@ -2594,6 +2643,11 @@
       charTones[f.key] = (v === 'follow' || isValidToneKey(v)) ? v : 'follow';
     });
     state.settings.charTones = charTones;
+    /* v1.5.0 공통 배경지식: ON/OFF와 텍스트를 글자수 자르기·trim 없이 원문 그대로 저장해요. */
+    var briefToggleEl = $('settingsBriefEnabled');
+    state.settings.sharedBriefEnabled = !!(briefToggleEl && briefToggleEl.checked === true);
+    var briefTextEl = $('settingsBriefText');
+    state.settings.sharedBriefText = briefTextEl ? String(briefTextEl.value || '') : '';
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -2667,6 +2721,25 @@
       if (inp.type === 'password') { inp.type = 'text'; this.textContent = '🙈'; }
       else { inp.type = 'password'; this.textContent = '👁️'; }
     });
+    /* v1.5.0 공통 배경지식: 실시간 글자수 · 비우기 버튼 · 상단 배지(누르면 설정 열림) */
+    var briefTextEl = $('settingsBriefText');
+    if (briefTextEl) {
+      briefTextEl.addEventListener('input', updateBriefCount);
+    }
+    var btnClearBrief = $('btnClearBrief');
+    if (btnClearBrief) {
+      btnClearBrief.addEventListener('click', function () {
+        var ta = $('settingsBriefText');
+        if (!ta) { return; }
+        ta.value = '';
+        updateBriefCount();
+        try { ta.focus(); } catch (e) { /* ignore */ }
+      });
+    }
+    var briefBadge = $('briefBadge');
+    if (briefBadge) {
+      briefBadge.addEventListener('click', openSettings);
+    }
   }
 
   /* ───────────────────────── modals / misc ───────────────────────── */
@@ -2857,6 +2930,10 @@
     window.__AI_OFFICE_TEST__.getGlobalTone = getGlobalTone;
     window.__AI_OFFICE_TEST__.getCharTone = getCharTone;
     window.__AI_OFFICE_TEST__.getToneForCharacter = getToneForCharacter;
+    window.__AI_OFFICE_TEST__.getSharedBriefBlock = getSharedBriefBlock;
+    window.__AI_OFFICE_TEST__.isSharedBriefActive = isSharedBriefActive;
+    window.__AI_OFFICE_TEST__.updateSharedBriefBadge = updateSharedBriefBadge;
+    window.__AI_OFFICE_TEST__.updateBriefCount = updateBriefCount;
   }
 
   if (document.readyState === 'loading') {

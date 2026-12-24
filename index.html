@@ -28,6 +28,7 @@
       </div>
 
       <div class="top-actions">
+        <button type="button" id="briefBadge" class="brief-badge" hidden title="공통 배경지식이 켜져 있어요 — 모든 AI가 이 내용을 알고 답해요. 눌러서 설정 열기" aria-label="공통 배경지식 켜짐 — 설정 열기">📌 배경지식 ON</button>
         <button type="button" id="btnClear" class="icon-btn" title="대화 초기화" aria-label="대화 초기화">🗑️</button>
         <button type="button" id="btnSettings" class="icon-btn" title="설정" aria-label="설정">⚙️<span class="key-dot" id="keyDot" hidden></span></button>
       </div>
@@ -127,6 +128,21 @@
             </select>
           </label>
           <p class="settings-note"><b>순차</b>는 고른 AI가 매번 랜덤 순서로 한 명씩 답하고, 앞 AI가 고른 주제나 답변을 읽고 이어서 말해요. <b>동시</b>는 모든 AI가 한 번에 답해요.</p>
+        </section>
+
+        <section class="settings-section" id="briefSection">
+          <h3>📌 공통 배경지식</h3>
+          <label class="switch-row" for="settingsBriefEnabled">
+            <input type="checkbox" id="settingsBriefEnabled" class="switch-input">
+            <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+            <span class="switch-text">모든 AI에게 공통 배경지식 알려주기 <b>ON/OFF</b></span>
+          </label>
+          <textarea id="settingsBriefText" class="brief-textarea" rows="6" spellcheck="false" placeholder="예: 우리가 만드는 게임 기획서, 개발 현황, 테스트 로그 등을 붙여 넣으면 모든 AI가 이 내용을 알고 대답해요."></textarea>
+          <div class="brief-meta">
+            <span class="brief-count" id="settingsBriefCount">0자</span>
+            <button type="button" id="btnClearBrief" class="ghost-btn brief-clear">비우기</button>
+          </div>
+          <p class="settings-note">스위치를 <b>ON</b>하고 내용을 넣으면 지피티·클로드·제미나이와 팀장(총괄 요약·직접 대화) 모두의 시스템 프롬프트에 이 내용이 들어가요. <b>OFF</b>이거나 비어 있으면 아무것도 붙지 않아요(일반 잡담과 똑같이 토큰 0원). 글자수 제한 없이 원문 그대로 저장돼요.</p>
         </section>
 
         <section class="settings-section" id="toneSection">
