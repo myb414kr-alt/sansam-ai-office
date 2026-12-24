@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.5.0',
+    version: '1.5.1',
     /* v1.4.0 말투 프리셋 10종 — 설정의 전체 말투·AI별 말투 드롭다운에서 골라요.
      * 한 줄 직접 입력 칸은 없어요(이 10종 키만 사용).
      * instruction이 buildSystemPrompt()에서 캐릭터의 기본 프롬프트에 '말투 지시(최우선)'로 붙어요. */
@@ -94,6 +94,14 @@
     /* 토론 방식 기본값: 'free'(자유 토론, 기본) | 'roles'(찬성/반대/중재 역할 배정)
      * 기존 localStorage 설정에 debateStyle이 없으면 항상 'free'로 동작해요. */
     defaultDebateStyle: 'free',
+    /* v1.5.1 👑 팀장 지휘 모드: 기본 ON. 멘션 없는 일반 채팅에서 대상 AI가 2명 이상일 때
+     * 팀장이 먼저 역할을 나눠 지시(dispatch)하고, 답변이 모이면 최종 보고(summary)까지 해요.
+     * 1명 멘션·팀장 직접 멘션·토론/무제한 토론 모드에서는 건너뛰어요. */
+    defaultLeaderDelegateEnabled: true,
+    /* v1.5.1 ⚔️ 토론 라운드 선택: 입력창 바로 위 select 박스 옵션(1/3/5/10/15회), 기본 3회.
+     * 선택값은 localStorage(ai-office.ui.v1.debateRounds)에 저장돼요. */
+    debateRoundOptions: [1, 3, 5, 10, 15],
+    defaultDebateRounds: 3,
     /* 원탁 회의실 하나로 고정 (방 전환 없음) */
     defaultScene: 'meeting',
     maxTokens: 2400,

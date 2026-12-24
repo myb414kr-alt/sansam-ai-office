@@ -128,14 +128,17 @@
       selected: { gpt: true, claude: true, gemini: true },
       leader: false,
       imageMode: false,
-      tipDismissed: false
+      tipDismissed: false,
+      /* v1.5.1 선택된 토론 라운드 수 (1/3/5/10/15회, 기본 3회) */
+      debateRounds: (CONFIG.defaultDebateRounds || 3)
     },
     busy: false,
     thinking: {},
     attachment: null,
     autoScroll: true,
     streamRaf: {},
-    autoDebate: { active: false, round: 0, timer: null, resolveWait: null, waiting: false }
+    /* v1.5.1: 여러 라운드 토론 진행 상태 (round/total, waiting은 라운드 사이 대기) */
+    autoDebate: { active: false, round: 0, total: 0, timer: null, resolveWait: null, waiting: false }
   };
 
   /* ───────────────────────── persistence ───────────────────────── */
@@ -152,7 +155,9 @@
       /* v1.5.0 공통 배경지식 — 기본 OFF, 빈 텍스트. 켜고 내용을 넣은 두 조건이 모두 맞을 때만
        * 모든 AI의 시스템 프롬프트에 붙어요. 글자수 자르기 없이 원문 그대로 저장해요. */
       sharedBriefEnabled: false,
-      sharedBriefText: ''
+      sharedBriefText: '',
+      /* v1.5.1 👑 팀장 지휘 모드 — 기본 ON(true). 저장된 값이 없으면 ON으로 동작해요. */
+      leaderDelegateEnabled: CONFIG.defaultLeaderDelegateEnabled !== false
     };
     if (stored && typeof stored === 'object') {
       if (typeof stored.apiKey === 'string') { out.apiKey = stored.apiKey.trim(); }
@@ -177,6 +182,8 @@
        * 본문은 자르지 않고 원문 그대로 복원해요. */
       if (stored.sharedBriefEnabled === true) { out.sharedBriefEnabled = true; }
       if (typeof stored.sharedBriefText === 'string') { out.sharedBriefText = stored.sharedBriefText; }
+      /* v1.5.1 팀장 지휘 모드: 저장된 boolean이 있으면 그대로 따르고, 없으면 기본 ON(true). */
+      if (typeof stored.leaderDelegateEnabled === 'boolean') { out.leaderDelegateEnabled = stored.leaderDelegateEnabled; }
     }
     return out;
   }
@@ -261,7 +268,8 @@
     var out = {
       scene: CONFIG.defaultScene || 'meeting', expanded: false,
       selected: { gpt: true, claude: true, gemini: true },
-      leader: false, imageMode: false, tipDismissed: false
+      leader: false, imageMode: false, tipDismissed: false,
+      debateRounds: normalizeDebateRounds(CONFIG.defaultDebateRounds || 3)
     };
     var stored = null;
     try { stored = JSON.parse(localStorage.getItem(CONFIG.storage.ui) || 'null'); } catch (e) { stored = null; }
@@ -274,6 +282,8 @@
           out.selected[id] = stored.selected[id] !== false;
         });
       }
+      /* v1.5.1 토론 라운드 수: 1/3/5/10/15 중 하나만 인정하고, 없거나 이상하면 기본 3회. */
+      if (stored.debateRounds != null) { out.debateRounds = normalizeDebateRounds(stored.debateRounds); }
     }
     return out;
   }
@@ -285,7 +295,8 @@
         expanded: !!state.ui.expanded,
         selected: state.ui.selected,
         leader: !!state.ui.leader,
-        tipDismissed: !!state.ui.tipDismissed
+        tipDismissed: !!state.ui.tipDismissed,
+        debateRounds: normalizeDebateRounds(state.ui.debateRounds)
       }));
     } catch (e) { /* ignore */ }
   }
@@ -773,9 +784,8 @@
       updateChips(); dismissTip();
       toast(state.ui.imageMode ? '🎨 이미지 모드 — 보내면 ' + getModelLabel(state.settings.models.image) + '로 그려요.' : '🎨 이미지 모드를 껐어요.');
     });
-    $('chipDebate').addEventListener('click', function () { runDebate(); });
-    $('chipAutoDebate').addEventListener('click', function () { startAutoDebate(); });
-    $('btnStopAutoDebate').addEventListener('click', function () { stopAutoDebate('user'); });
+    /* v1.5.1: 토론 버튼(#btnDebate)은 입력창 바로 위 debate-row로 이동하고 setupComposer에서 연결해요.
+     * 예전 다중 라운드 버튼은 없어지고, 라운드 선택(1/3/5/10/15회) + ⚔️ 토론 하나로 통합됐어요. */
   }
 
   /* ───────────────────────── drawer ───────────────────────── */
@@ -914,12 +924,12 @@
       mChip.textContent = getModelLabel(modelId);
       mChip.title = modelId;
       head.appendChild(mChip);
-      if (msg.kind === 'debate' || msg.kind === 'summary' || msg.kind === 'image') {
+      if (msg.kind === 'debate' || msg.kind === 'summary' || msg.kind === 'image' || msg.kind === 'dispatch') {
         var kChip = document.createElement('span');
         kChip.className = 'model-chip kind-chip';
         kChip.textContent = msg.kind === 'debate'
           ? (msg.debateRole ? '토론 · ' + msg.debateRole : '토론')
-          : (msg.kind === 'summary' ? '총괄' : '이미지');
+          : (msg.kind === 'summary' ? '총괄' : (msg.kind === 'dispatch' ? '지시' : '이미지'));
         head.appendChild(kChip);
       }
     }
@@ -1040,7 +1050,7 @@
     card.className = 'welcome-card';
     card.innerHTML = '<h2>👋 어서 와요, ' + escapeHtml(CONFIG.user.name) + '님!</h2>' +
       '<p>아래 칩으로 부를 AI를 고르고 질문을 보내면 <b>지피티 · 클로드 · 제미나이</b>가 원탁에서 순서대로 이어서 답해요. ' +
-      '<b>⚔️ 토론</b>을 누르면 고른 AI들이 한 주제로 서로 다른 시각을 보태며 토론하고(기본은 자유 토론), <b>🔁 무제한</b>을 누르면 다음 라운드가 자동으로 이어져요. ' +
+      '<b>⚔️ 토론</b>을 누르면 고른 AI들이 한 주제로 서로 다른 시각을 보태며 토론하고(기본은 자유 토론), 입력창 옆의 라운드 선택(1/3/5/10/15회)만큼 자동으로 이어져요. 입력창에 주제를 쓰고 ⚔️ 토론을 누르면 바로 그 주제로 토론을 시작해요. ' +
       '<b>🎩 팀장</b>을 켜면 마지막에 한 줄로 정리해 줘요. (⚙️ 설정 → 응답 방식에서 순차·동시, 토론 방식에서 자유 토론·찬반 역할을 바꿀 수 있어요.)</p>';
     wrap.appendChild(card);
 
@@ -1369,6 +1379,14 @@
     $('btnAttach').addEventListener('click', function () { $('fileInput').click(); });
     var voiceBtn = $('btnVoiceInput');
     if (voiceBtn) { voiceBtn.addEventListener('click', function () { toggleVoiceInput(); }); }
+    /* v1.5.1 ⚔️ 토론 컨트롤: 라운드 선택(1/3/5/10/15회, 기본 3회) + ⚔️ 토론 / ⏹ 중지 버튼 */
+    var roundsSel = $('debateRoundsSelect');
+    if (roundsSel) {
+      setDebateRounds(state.ui.debateRounds, true);
+      roundsSel.addEventListener('change', function () { setDebateRounds(roundsSel.value); });
+    }
+    var debateBtn = $('btnDebate');
+    if (debateBtn) { debateBtn.addEventListener('click', function () { runDebate(); }); }
     $('fileInput').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0];
       handleFile(f);
@@ -1650,12 +1668,8 @@
   /* ───────────────────────── pipelines ───────────────────────── */
   function updateBusyUI() {
     var send = $('btnSend');
-    var debate = $('chipDebate');
-    var autoBtn = $('chipAutoDebate');
     var ad = state.autoDebate;
     if (send) { send.disabled = !!state.busy; }
-    if (debate) { debate.disabled = !!state.busy || !!(ad && ad.active); }
-    if (autoBtn) { autoBtn.disabled = !!state.busy && !(ad && ad.active); }
     var app = $('app');
     if (app) { app.classList.toggle('busy', !!state.busy); }
     setAutoDebateUI();
@@ -1672,7 +1686,7 @@
   }
 
   async function handleSend() {
-    // 사용자가 직접 새 메시지를 보내면 진행 중인 무제한 토론은 자동 정지
+    // 사용자가 직접 새 메시지를 보내면 진행 중인 토론 시리즈는 자동 정지
     if (state.autoDebate.active) { stopAutoDebate('manual'); }
     if (voiceState.listening) { stopVoiceInput(); }
     if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다려 주세요.'); return; }
@@ -1745,22 +1759,48 @@
     }
   }
 
+  /* v1.5.1 👑 팀장 지휘 모드 발동 조건:
+   * - 설정이 ON(기본 true)
+   * - 멘션이 없는 일반 채팅(mentioned.length === 0) — "제미니야"·"팀장아" 같은 멘션 호출은 건너뛰고 기존 라우팅으로 직행
+   * - 이번 턴 대상 AI가 2명 이상(targets.length >= 2) — 1명만 켜져 있으면 기존 1:1 답변
+   * - 토론(1/3/5/10/15회 선택형)은 이 파이프라인을 타지 않음(별도 runDebate 경로)
+   * - 팀장을 직접 부른 턴은 handleSend에서 runLeaderMentionPipeline으로 빠지므로 여기 오지 않음 */
+  function isLeaderDelegateTurn(selectedIds, userMsg) {
+    if (!state.settings || state.settings.leaderDelegateEnabled !== true) { return false; }
+    if (!selectedIds || selectedIds.length < 2) { return false; }
+    var text = (userMsg && userMsg.text) || '';
+    var mentioned = detectMentionedCharacters(text);
+    if (mentioned.length > 0) { return false; }
+    return true;
+  }
+
   async function runChatPipeline(selectedIds, userMsg) {
     state.busy = true;
     updateBusyUI();
     var results = {};
     try {
-      await runCharactersChat(selectedIds, results);
+      /* v1.5.1 👑 팀장 지휘 모드: 1단계 팀장 배정(dispatch) → 2단계 팀원 답변(■ 팀장 지시) → 3단계 팀장 최종 보고(summary).
+       * 배정 실패(JSON 파싱 실패·네트워크 오류) 시에는 dispatch 없이 기존 일반 채팅 파이프라인으로 조용히 폴백해요. */
+      var dispatch = null;
+      var leaderTasks = null;
+      if (isLeaderDelegateTurn(selectedIds, userMsg)) {
+        dispatch = await runLeaderDispatch(userMsg, selectedIds);
+        if (dispatch && dispatch.tasks) { leaderTasks = dispatch.tasks; }
+      }
+      await runCharactersChat(selectedIds, results, leaderTasks);
+      var okIds = selectedIds.filter(function (id) {
+        return results[id] && results[id].ok && results[id].text;
+      });
       /* v1.4.5: 자동 팀장 총괄은 이번 턴에 2명 이상 답변했을 때만 실행해요.
-       * 1명만 답변한 턴(1명 멘션 호출, AI 토글이 1명만 ON)에는 불필요한 총괄을 붙이지 않아요. */
-      if (state.ui.leader) {
-        var okIds = selectedIds.filter(function (id) {
-          return results[id] && results[id].ok && results[id].text;
-        });
-        if (okIds.length >= 2) {
-          var answers = okIds.map(function (id) { return { speaker: id, text: results[id].text }; });
-          await runLeaderSummary({ question: userMsg.text || '', answers: answers, kind: 'summary' });
-        }
+       * 1명만 답변한 턴(1명 멘션 호출, AI 토글이 1명만 ON)에는 불필요한 총괄을 붙이지 않아요.
+       * v1.5.1: 지휘 모드가 실제로 발동한 턴(dispatch 성공)에는 팀장 토글이 OFF여도
+       * okIds가 2명 이상이면 팀장 최종 보고를 실행해요(지휘 모드 설정을 따름). */
+      var shouldSummarize = false;
+      if (leaderTasks) { shouldSummarize = okIds.length >= 2; }
+      else if (state.ui.leader) { shouldSummarize = okIds.length >= 2; }
+      if (shouldSummarize) {
+        var answers = okIds.map(function (id) { return { speaker: id, text: results[id].text }; });
+        await runLeaderSummary({ question: userMsg.text || '', answers: answers, kind: 'summary' });
       }
     } finally {
       state.busy = false;
@@ -1768,11 +1808,12 @@
     }
   }
 
-  /* v1.4.4: 선택된 AI들을 순차(릴레이) 또는 병렬로 호출해요(팀장 총괄은 호출하지 않아요). */
-  async function runCharactersChat(selectedIds, results) {
+  /* v1.4.4: 선택된 AI들을 순차(릴레이) 또는 병렬로 호출해요(팀장 총괄은 호출하지 않아요).
+   * v1.5.1: leaderTasks가 있으면 각 AI의 이번 턴 프롬프트에 '■ 팀장 지시'를 넣어 배정된 관점에 집중하게 해요. */
+  async function runCharactersChat(selectedIds, results, leaderTasks) {
       if (getReplyMode() === 'parallel') {
         await Promise.all(selectedIds.map(function (id) {
-          return runOneCharacterChat(id, results).then(function (res) {
+          return runOneCharacterChat(id, results, leaderTasks ? leaderTasks[id] : '').then(function (res) {
             results[id] = res;
           }).catch(function (err) {
             var ae = toAppError(err);
@@ -1790,7 +1831,7 @@
         for (var i = 0; i < order.length; i++) {
           var id = order[i];
           try {
-            results[id] = await runOneCharacterChat(id, results);
+            results[id] = await runOneCharacterChat(id, results, leaderTasks ? leaderTasks[id] : '');
           } catch (err) {
             var ae = toAppError(err);
             var emsg = { id: uid(), role: 'assistant', speaker: id, kind: 'error', text: ae.message, action: ae.action || '', ts: Date.now() };
@@ -1801,9 +1842,15 @@
       }
   }
 
-  async function runOneCharacterChat(id, results) {
+  async function runOneCharacterChat(id, results, leaderTask) {
     var model = state.settings.models[id];
     var apiMessages = buildContextMessages(id);
+    /* v1.5.1 팀장 지휘 모드: 배정받은 관점이 있으면 이번 턴 프롬프트에 '■ 팀장 지시'로 넣어요. */
+    var taskLine = trimStr(leaderTask || '');
+    if (taskLine) {
+      pushApiMessage(apiMessages, 'user', '■ 팀장 지시: ' + taskLine +
+        '\n이번 턴에는 팀장이 배정한 위 관점에 집중해서 답하고, 다른 AI가 맡은 관점과 같은 말을 반복하지 말아 주세요.');
+    }
     setThinking(id, true);
     var msg = null;
 
@@ -2042,6 +2089,123 @@
     }
   }
 
+  /* ───────────────────────── v1.5.1 👑 팀장 지휘 모드 (dispatch) ─────────────────────────
+   * 멘션 없는 일반 채팅에서 대상 AI가 2명 이상이고 지휘 모드가 ON이면,
+   * 1) 팀장이 먼저 사용자 말씀을 역할별로 쪼개 JSON으로 배정하고(brief + tasks),
+   * 2) 채팅창에 '지시' 말풍선(speaker: 'leader', kind: 'dispatch')을 남기고,
+   * 3) 각 AI에게 '■ 팀장 지시'로 자기 관점을 넣어 답하게 한 뒤,
+   * 4) 답변이 2명 이상 모이면 팀장이 최종 보고(runLeaderSummary)를 해요.
+   * JSON 파싱 실패·네트워크 오류면 null을 돌려주고 기존 일반 채팅 파이프라인으로 안전 폴백해요. */
+  var LEADER_DISPATCH_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 사용자의 말씀을 팀원 AI들에게 역할별로 나눠 지시하는 "지휘" 시간이에요. 사용자의 요청을 가장 잘 풀기 위해, 지금 답할 팀원 각자에게 서로 겹치지 않는 구체적인 관점·질문을 하나씩 배정해요. 답변은 다른 설명이나 인사 없이 JSON 객체 하나만 출력하세요. 형식: {"brief": "산삼님 말씀을 팀원들에게 짧게 전달하는 한 줄", "tasks": {"gpt": "지피티에게 맡길 구체적 질문·관점", "claude": "클로드에게 맡길 구체적 질문·관점", "gemini": "제미나이에게 맡길 구체적 질문·관점"}}. tasks에는 아래 "지시 대상 팀원"에 있는 AI의 id만 키로 넣고, 각 값은 한국어 1~2문장으로 구체적으로 쓰세요. [팀장] 같은 이름 접두어나 코드 펜스(```) 없이 JSON만 출력하세요.';
+
+  function buildLeaderDispatchMessages(userMsg, targets) {
+    var lines = [];
+    var question = (userMsg && userMsg.text) || '';
+    lines.push('■ 사용자(' + (CONFIG.user.name || '사용자') + ')의 말씀:\n' + (question || '(텍스트 없음)'));
+    /* 최근 대화 맥락 — 현재 사용자 메시지 직전까지, 시스템/오류/빈 메시지는 제하고 최근 10개만 짧게 */
+    var hist = state.messages.filter(function (m) {
+      if (m.role === 'system' || m.kind === 'system' || m.kind === 'error' || m.streaming) { return false; }
+      if (userMsg && m.id === userMsg.id) { return false; }
+      return trimStr(m.text || '') !== '';
+    }).slice(-10);
+    if (hist.length) {
+      var ctxLines = hist.map(function (m) {
+        var label = m.role === 'user' ? (CONFIG.user.name || '사용자')
+          : (m.kind === 'summary' || m.speaker === 'leader') ? '팀장'
+          : ((CONFIG.characters[m.speaker] && CONFIG.characters[m.speaker].name) || m.speaker || 'AI');
+        var t = String(m.text || '').replace(/\s+/g, ' ').trim();
+        if (t.length > 300) { t = t.slice(0, 300) + '…'; }
+        return '[' + label + '] ' + t;
+      });
+      lines.push('■ 최근 대화 맥락:\n' + ctxLines.join('\n'));
+    } else {
+      lines.push('■ 최근 대화 맥락: 없음');
+    }
+    var targetLines = targets.map(function (id) {
+      var ch = CONFIG.characters[id];
+      return '- ' + id + ' (' + (ch ? ch.name : id) + ')';
+    });
+    lines.push('■ 지시 대상 팀원 (이번 턴에 답할 AI, 이 id들만 tasks 키로 사용):\n' + targetLines.join('\n'));
+    lines.push('■ 출력: 다음 생략 없이 JSON 객체 하나만:\n{"brief": "...", "tasks": {' +
+      targets.map(function (id) { return '"' + id + '": "..."'; }).join(', ') + '}}');
+    return [
+      { role: 'system', content: buildSystemPrompt('leader', LEADER_DISPATCH_SYSTEM_PROMPT) },
+      { role: 'user', content: lines.join('\n\n') }
+    ];
+  }
+
+  /* 모델이 돌려준 텍스트에서 JSON 객체를 추출·검증해요. 코드 펜스나 앞뒤 설명이 있어도 { ... } 부분을 파싱해요. */
+  function parseLeaderDispatch(raw) {
+    var s = String(raw == null ? '' : raw).trim();
+    if (!s) { return null; }
+    s = s.replace(/^```(?:json)?\s*/i, '').replace(/\s*```\s*$/, '').trim();
+    var start = s.indexOf('{');
+    var end = s.lastIndexOf('}');
+    if (start === -1 || end === -1 || end <= start) { return null; }
+    var data = null;
+    try { data = JSON.parse(s.slice(start, end + 1)); } catch (e) { return null; }
+    if (!data || typeof data !== 'object') { return null; }
+    var brief = stripNamePrefix(trimStr(data.brief == null ? '' : String(data.brief))).trim();
+    var rawTasks = (data.tasks && typeof data.tasks === 'object' && !Array.isArray(data.tasks)) ? data.tasks : null;
+    if (!brief || !rawTasks) { return null; }
+    return { brief: brief, tasks: rawTasks };
+  }
+
+  function formatLeaderDispatchMessage(brief, tasks, targets) {
+    var lines = [brief];
+    var taskLines = [];
+    targets.forEach(function (id) {
+      if (tasks[id]) {
+        var ch = CONFIG.characters[id];
+        taskLines.push('- ' + (ch ? ch.name : id) + ': ' + tasks[id]);
+      }
+    });
+    if (taskLines.length) {
+      lines.push('');
+      lines.push('📌 팀원별 지시');
+      lines.push(taskLines.join('\n'));
+    }
+    return lines.join('\n');
+  }
+
+  /* 1단계 · 팀장 배정. 성공 시 { brief, tasks, message }를, 실패(파싱 불가·네트워크 오류) 시 null을 돌려줘요. */
+  async function runLeaderDispatch(userMsg, targets) {
+    var model = state.settings.models.leader;
+    var apiMessages = buildLeaderDispatchMessages(userMsg, targets);
+    setThinking('leader', true);
+    try {
+      var raw = await streamChat({
+        model: model,
+        messages: apiMessages,
+        maxTokens: CONFIG.leaderMaxTokens || 1200
+      });
+      var parsed = parseLeaderDispatch(raw);
+      if (!parsed) { return null; }
+      var tasks = {};
+      var any = false;
+      targets.forEach(function (id) {
+        var t = parsed.tasks[id];
+        if (typeof t === 'string' && trimStr(t)) {
+          tasks[id] = trimStr(t);
+          any = true;
+        }
+      });
+      if (!any) { return null; }
+      var msg = {
+        id: uid(), role: 'assistant', speaker: 'leader', kind: 'dispatch',
+        text: formatLeaderDispatchMessage(parsed.brief, tasks, targets),
+        modelId: model, ts: Date.now()
+      };
+      pushMessage(msg);
+      return { brief: parsed.brief, tasks: tasks, message: msg };
+    } catch (err) {
+      /* 조용히 폴백: 기존 일반 채팅 파이프라인이 그대로 이어져요. */
+      return null;
+    } finally {
+      setThinking('leader', false);
+    }
+  }
+
   /* 토론 역할 자동 배정(찬반 역할 모드 'roles'): 1번째=찬성·옹호, 2번째=반대·비판, 3번째부터=중재·핵심 반론 */
   function debateRoleFor(index, total) {
     if (total <= 1) {
@@ -2237,32 +2401,141 @@
     return roundStatements;
   }
 
+  /* ───────────────────────── v1.5.1 ⚔️ 토론 (라운드 선택형) ─────────────────────────
+   * 입력창 바로 위의 라운드 선택(1/3/5/10/15회, 기본 3회)과 ⚔️ 토론 버튼(#btnDebate)으로 시작해요.
+   * - 입력창에 텍스트가 있으면: 일반 답변·팀장 지휘(dispatch)를 거치지 않고, 그 텍스트를 사용자 메시지로
+   *   올리면서 골라 둔 라운드 수만큼 즉시 자동 토론을 시작해요(입력창은 비워요).
+   * - 입력창이 비어 있으면: 직전 대화 주제로 같은 라운드 수만큼 토론해요. 대화가 없으면 토스트 안내.
+   * - 진행 중에는 ⚔️ 토론 버튼이 ⏹ 중지로 바뀌고, 누르면 즉시 안전하게 멈춰요.
+   * - 토론은 항상 기존 토론 규칙(자유/찬반 토글, 랜덤 발화 순서, 라운드 끝 총괄)으로 직행하며
+   *   팀장 지휘 모드(dispatch)와는 충돌하지 않아요. */
+  var DEBATE_ROUND_OPTIONS = [1, 3, 5, 10, 15];
+
+  function getDebateRoundOptions() {
+    var opts = CONFIG.debateRoundOptions;
+    return Array.isArray(opts) && opts.length ? opts : DEBATE_ROUND_OPTIONS;
+  }
+
+  function normalizeDebateRounds(value) {
+    var n = parseInt(value, 10);
+    var opts = getDebateRoundOptions();
+    if (isFinite(n) && opts.indexOf(n) !== -1) { return n; }
+    var def = parseInt(CONFIG.defaultDebateRounds, 10);
+    return (isFinite(def) && opts.indexOf(def) !== -1) ? def : 3;
+  }
+
+  /* 현재 선택된 토론 라운드 수 — 화면의 #debateRoundsSelect 값을 따르고, 없으면 state.ui.debateRounds. */
+  function getDebateRounds() {
+    var sel = $('debateRoundsSelect');
+    if (sel && sel.value != null && String(sel.value) !== '') {
+      return normalizeDebateRounds(sel.value);
+    }
+    return normalizeDebateRounds(state.ui && state.ui.debateRounds);
+  }
+
+  function setDebateRounds(rounds, skipSave) {
+    var n = normalizeDebateRounds(rounds);
+    if (state.ui) { state.ui.debateRounds = n; }
+    var sel = $('debateRoundsSelect');
+    if (sel && String(sel.value) !== String(n)) { sel.value = String(n); }
+    if (!skipSave) { saveUi(); }
+    return n;
+  }
+
   async function runDebate() {
+    var ad = state.autoDebate;
+    /* 진행 중이면 ⏹ 중지 버튼 역할 */
+    if (ad.active) { stopAutoDebate('user'); return; }
     if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다려 주세요.'); return; }
-    if (state.autoDebate.active) { toast('무제한 토론이 진행 중이에요. 멈추려면 ⏹ 정지를 눌러 주세요.'); return; }
     if (!hasApiKey()) { toast('먼저 OpenRouter API 키를 넣어 주세요.'); openSettings(); return; }
 
     var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
     if (selected.length === 0) { toast('토론할 AI를 한 명 이상 선택해 주세요.'); return; }
 
-    var ctx = collectDebateContext();
-    if (!ctx) {
-      toast('먼저 질문을 보내 답변을 받은 뒤 토론을 시작할 수 있어요.');
-      return;
+    var input = $('input');
+    var typed = input ? trimStr(input.value) : '';
+    var ctx;
+    if (typed) {
+      /* 입력창에 쓴 텍스트 = 이번 토론의 사용자 메시지이자 주제. 일반 답변·dispatch는 건너뛰어요. */
+      if (voiceState.listening) { stopVoiceInput(); }
+      var userMsg = {
+        id: uid(), role: 'user', speaker: 'user', kind: 'chat',
+        text: typed, image: '', imageAlt: '', ts: Date.now()
+      };
+      resetComposer();
+      dismissTip();
+      state.autoScroll = true;
+      pushMessage(userMsg);
+      scrollChatToBottom(true);
+      /* 이전 AI 답변이 아직 없어도 방금 올린 사용자 메시지를 주제로 바로 토론할 수 있어요. */
+      ctx = collectDebateContext() || { latest: {}, lastUser: userMsg };
+    } else {
+      ctx = collectDebateContext();
+      if (!ctx) { toast('토론할 주제를 입력해 주세요.'); return; }
     }
 
-    state.busy = true;
-    updateBusyUI();
+    var total = getDebateRounds();
+    ad.active = true;
+    ad.round = 0;
+    ad.total = total;
+    ad.waiting = false;
     state.autoScroll = true;
-    try {
-      await runDebateRound(selected, ctx, '');
-    } finally {
-      state.busy = false;
-      updateBusyUI();
-    }
+    setAutoDebateUI();
+    updateBusyUI();
+    toast(total > 1
+      ? '⚔️ 토론을 시작했어요 · ' + total + '라운드까지 자동으로 이어져요. (멈추려면 ⏹ 중지)'
+      : '⚔️ 토론을 시작했어요.');
+    await runDebateSeries(selected, ctx, total);
   }
 
-  /* ───────────────────────── 🔁 무제한 자동 토론 ───────────────────────── */
+  async function runDebateSeries(selected, ctx, total) {
+    var ad = state.autoDebate;
+    var cfg = getAutoDebateConfig();
+    while (ad.active && ad.round < total) {
+      ad.round++;
+      ad.waiting = false;
+      state.busy = true;
+      updateBusyUI();
+      setAutoDebateUI();
+      try {
+        await runDebateRound(selected, ctx, total > 1 ? ('토론 ' + ad.round + '/' + total + '라운드') : '');
+      } catch (e) {
+        /* 각 발언의 오류는 말풍선으로 이미 표시돼요 */
+      } finally {
+        state.busy = false;
+        updateBusyUI();
+      }
+      if (!ad.active) { break; }
+      if (ad.round >= total) {
+        ad.active = false;
+        ad.waiting = false;
+        setAutoDebateUI();
+        updateBusyUI();
+        toast('⚔️ 토론 ' + total + '라운드를 마쳤어요.');
+        break;
+      }
+      ad.waiting = true;
+      setAutoDebateUI();
+      await new Promise(function (resolve) {
+        ad.resolveWait = resolve;
+        ad.timer = setTimeout(function () {
+          ad.timer = null;
+          ad.resolveWait = null;
+          resolve();
+        }, cfg.delayMs);
+      });
+      ad.waiting = false;
+      if (!ad.active) { break; }
+    }
+    ad.waiting = false;
+    setAutoDebateUI();
+    updateBusyUI();
+  }
+
+  /* 예전 이름 호환: startAutoDebate = runDebate (라운드 선택형 토론 시작) */
+  var startAutoDebate = runDebate;
+
+  /* ───────────────────────── 토론 진행 상태 ───────────────────────── */
   function getAutoDebateConfig() {
     var c = CONFIG.autoDebate || {};
     return {
@@ -2275,16 +2548,24 @@
     var ad = state.autoDebate;
     var bar = $('autoDebateBar');
     var text = $('autoDebateText');
-    var chip = $('chipAutoDebate');
-    if (chip) {
-      chip.classList.toggle('selected', !!ad.active);
-      chip.setAttribute('aria-pressed', ad.active ? 'true' : 'false');
+    var btn = $('btnDebate');
+    var sel = $('debateRoundsSelect');
+    var running = !!ad.active;
+    if (btn) {
+      btn.textContent = running ? '⏹ 중지' : '⚔️ 토론';
+      btn.classList.toggle('running', running);
+      btn.setAttribute('aria-pressed', running ? 'true' : 'false');
+      btn.title = running
+        ? '진행 중인 토론을 멈춰요'
+        : '입력창에 주제를 쓰고 누르면 바로 토론해요. 비어 있으면 직전 대화 주제로 토론해요. 진행 중에는 ⏹ 중지로 바뀌어요.';
+      btn.disabled = !!state.busy && !running;
     }
-    if (bar) { bar.hidden = !ad.active; }
-    if (text && ad.active) {
-      var cfg = getAutoDebateConfig();
-      var line = '🔁 무제한 토론 · ' + ad.round + '/' + cfg.maxRounds + '라운드';
-      if (ad.waiting) { line += ' · 다음 라운드까지 ' + (cfg.delayMs / 1000).toFixed(1) + '초…'; }
+    if (sel) { sel.disabled = running || !!state.busy; }
+    if (bar) { bar.hidden = !running; }
+    if (text && running) {
+      var total = ad.total > 0 ? ad.total : getDebateRounds();
+      var line = '⚔️ 토론 진행 중 · ' + ad.round + '/' + total + '라운드';
+      if (ad.waiting) { line += ' · 다음 라운드까지 ' + (getAutoDebateConfig().delayMs / 1000).toFixed(1) + '초…'; }
       else if (state.busy) { line += ' · 발언 중…'; }
       text.textContent = line;
     }
@@ -2305,76 +2586,14 @@
     }
     setAutoDebateUI();
     if (reason === 'manual') {
-      toast('⏹ 새 메시지를 보내서 무제한 토론을 멈췄어요.');
+      toast('⏹ 새 메시지를 보내서 토론을 멈췄어요.');
     } else if (reason === 'user') {
       toast(wasBusy
-        ? '⏹ 무제한 토론을 멈췄어요. 진행 중인 이번 라운드까지만 마쳐요.'
-        : '⏹ 무제한 토론을 멈췄어요 (' + hadRound + '라운드 진행).');
+        ? '⏹ 토론을 멈췄어요. 진행 중인 이번 라운드까지만 마쳐요.'
+        : '⏹ 토론을 멈췄어요 (' + hadRound + '라운드 진행).');
     }
     updateBusyUI();
     return true;
-  }
-
-  async function startAutoDebate() {
-    var ad = state.autoDebate;
-    if (ad.active) { stopAutoDebate('user'); return; }
-    if (state.busy) { toast('아직 답변을 받고 있어요. 잠시만 기다렸다가 다시 눌러 주세요.'); return; }
-    if (!hasApiKey()) { toast('먼저 OpenRouter API 키를 넣어 주세요.'); openSettings(); return; }
-    var selected = CONFIG.aiOrder.filter(function (id) { return !!state.ui.selected[id]; });
-    if (selected.length === 0) { toast('토론할 AI를 한 명 이상 선택해 주세요.'); return; }
-    var ctx = collectDebateContext();
-    if (!ctx) { toast('먼저 질문을 보내 답변을 받은 뒤 무제한 토론을 시작할 수 있어요.'); return; }
-
-    var cfg = getAutoDebateConfig();
-    ad.active = true;
-    ad.round = 0;
-    ad.waiting = false;
-    state.autoScroll = true;
-    setAutoDebateUI();
-    updateBusyUI();
-    toast('🔁 무제한 토론을 시작했어요 · 최대 ' + cfg.maxRounds + '라운드까지 자동으로 이어져요. (멈추려면 ⏹ 정지)');
-
-    while (ad.active && ad.round < cfg.maxRounds) {
-      ad.round++;
-      ad.waiting = false;
-      state.busy = true;
-      updateBusyUI();
-      setAutoDebateUI();
-      try {
-        await runDebateRound(selected, ctx, '무제한 토론 ' + ad.round + '/' + cfg.maxRounds + '라운드');
-      } catch (e) {
-        /* 각 발언의 오류는 말풍선으로 이미 표시돼요 */
-      } finally {
-        state.busy = false;
-        updateBusyUI();
-      }
-      if (!ad.active) { break; }
-      if (ad.round >= cfg.maxRounds) {
-        ad.active = false;
-        ad.waiting = false;
-        setAutoDebateUI();
-        updateBusyUI();
-        toast('⏸ 무제한 토론이 안전 상한(' + cfg.maxRounds + '라운드)에 도달해서 자동으로 멈췄어요. 계속하려면 🔁 무제한을 다시 눌러 주세요.');
-        break;
-      }
-      ad.waiting = true;
-      setAutoDebateUI();
-      await new Promise(function (resolve) {
-        ad.resolveWait = resolve;
-        ad.timer = setTimeout(function () {
-          ad.timer = null;
-          ad.resolveWait = null;
-          resolve();
-        }, cfg.delayMs);
-      });
-      ad.waiting = false;
-      if (!ad.active) { break; }
-    }
-    ad.waiting = false;
-    if (!ad.active) {
-      setAutoDebateUI();
-      updateBusyUI();
-    }
   }
 
   async function runImagePipeline(prompt, attachImage) {
@@ -2599,6 +2818,9 @@
     var briefTextEl = $('settingsBriefText');
     if (briefTextEl) { briefTextEl.value = state.settings.sharedBriefText || ''; }
     updateBriefCount();
+    /* v1.5.1 👑 팀장 지휘 모드 토글 */
+    var delegateToggleEl = $('settingsLeaderDelegateEnabled');
+    if (delegateToggleEl) { delegateToggleEl.checked = state.settings.leaderDelegateEnabled === true; }
     $('keyStatus').hidden = true;
     $('keyStatus').textContent = '';
     $('keyStatus').className = 'key-status';
@@ -2648,6 +2870,9 @@
     state.settings.sharedBriefEnabled = !!(briefToggleEl && briefToggleEl.checked === true);
     var briefTextEl = $('settingsBriefText');
     state.settings.sharedBriefText = briefTextEl ? String(briefTextEl.value || '') : '';
+    /* v1.5.1 👑 팀장 지휘 모드: 체크박스 상태 저장 (기본 ON) */
+    var delegateToggleEl = $('settingsLeaderDelegateEnabled');
+    state.settings.leaderDelegateEnabled = delegateToggleEl ? delegateToggleEl.checked === true : true;
     saveSettings();
     updateChips();
     updateKeyDot();
@@ -2916,7 +3141,11 @@
     window.__AI_OFFICE_TEST__.saveMessages = saveMessages;
     window.__AI_OFFICE_TEST__.loadMessages = loadMessages;
     window.__AI_OFFICE_TEST__.startAutoDebate = startAutoDebate;
+    window.__AI_OFFICE_TEST__.runDebate = runDebate;
     window.__AI_OFFICE_TEST__.stopAutoDebate = stopAutoDebate;
+    window.__AI_OFFICE_TEST__.getDebateRounds = getDebateRounds;
+    window.__AI_OFFICE_TEST__.setDebateRounds = setDebateRounds;
+    window.__AI_OFFICE_TEST__.normalizeDebateRounds = normalizeDebateRounds;
     window.__AI_OFFICE_TEST__.shuffle = shuffle;
     window.__AI_OFFICE_TEST__.getReplyMode = getReplyMode;
     window.__AI_OFFICE_TEST__.getDebateStyle = getDebateStyle;
@@ -2934,6 +3163,12 @@
     window.__AI_OFFICE_TEST__.isSharedBriefActive = isSharedBriefActive;
     window.__AI_OFFICE_TEST__.updateSharedBriefBadge = updateSharedBriefBadge;
     window.__AI_OFFICE_TEST__.updateBriefCount = updateBriefCount;
+    window.__AI_OFFICE_TEST__.isLeaderDelegateTurn = isLeaderDelegateTurn;
+    window.__AI_OFFICE_TEST__.parseLeaderDispatch = parseLeaderDispatch;
+    window.__AI_OFFICE_TEST__.buildLeaderDispatchMessages = buildLeaderDispatchMessages;
+    window.__AI_OFFICE_TEST__.runLeaderDispatch = runLeaderDispatch;
+    window.__AI_OFFICE_TEST__.LEADER_DISPATCH_SYSTEM_PROMPT = LEADER_DISPATCH_SYSTEM_PROMPT;
+    window.__AI_OFFICE_TEST__.formatLeaderDispatchMessage = formatLeaderDispatchMessage;
   }
 
   if (document.readyState === 'loading') {
