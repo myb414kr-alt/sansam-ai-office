@@ -1,6 +1,6 @@
 {
   "name": "roundtable",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "private": true,
   "description": "Roundtable — AI 원탁 회의실 (GPT · Claude · Gemini) PWA + Capacitor Android",
   "scripts": {

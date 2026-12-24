@@ -70,7 +70,7 @@
 
   var AI_OFFICE_CONFIG = {
     appName: 'Roundtable',
-    version: '1.6.3',
+    version: '1.6.4',
     /* v1.6.2 🧭 스마트 멘션 라우터(하이브리드) — 애매한 멘션만 초경량 모델에 물어봐요.
      * enabled: 기본 ON(설정의 '스마트 멘션 라우터' 토글로 끌 수 있어요).
      * timeoutMs: 라우터가 이보다 느리면 즉시 1단계 규칙 결과로 폴백(채팅이 절대 멈추지 않아요). */

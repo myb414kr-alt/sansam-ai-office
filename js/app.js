@@ -1423,6 +1423,9 @@
       sys.textContent = msg.text || '';
       return sys;
     }
+    /* v1.6.4: 팀장 힌트(dispatch) 말풍선은 '📌 참고 관점' 블록을 빼고 도입 한 줄만 보여줘요.
+     * 도입 한 줄조차 비어 있으면 빈 말풍선을 띄우지 않고 건너뛰어요(null). */
+    if (msg.kind === 'dispatch' && !getDispatchDisplayText(msg.text)) { return null; }
 
     var info = speakerInfo(msg);
     var isError = msg.kind === 'error';
@@ -1486,6 +1489,8 @@
     textWrap.className = 'msg-text';
     if (msg.role === 'user') {
       textWrap.innerHTML = renderUserText(msg.text || '');
+    } else if (msg.kind === 'dispatch') {
+      textWrap.innerHTML = renderMarkdown(getDispatchDisplayText(msg.text));
     } else {
       textWrap.innerHTML = renderMarkdown(msg.text || '');
     }
@@ -1536,10 +1541,11 @@
   }
 
   function appendMessageEl(msg) {
+    var el = buildMessageEl(msg);
+    if (!el) { return null; }
     var list = $('chatList');
     var empty = $('emptyState');
     if (empty && empty.parentNode) { empty.parentNode.removeChild(empty); }
-    var el = buildMessageEl(msg);
     list.appendChild(el);
     return el;
   }
@@ -1548,6 +1554,7 @@
     var old = $('msg-' + msg.id);
     if (!old || !old.parentNode) { return; }
     var fresh = buildMessageEl(msg);
+    if (!fresh) { old.parentNode.removeChild(old); return; }
     old.parentNode.replaceChild(fresh, old);
   }
 
@@ -1565,7 +1572,10 @@
     list.innerHTML = '';
     if (!state.messages.length) { renderEmptyState(); return; }
     var frag = document.createDocumentFragment();
-    state.messages.forEach(function (m) { frag.appendChild(buildMessageEl(m)); });
+    state.messages.forEach(function (m) {
+      var el = buildMessageEl(m);
+      if (el) { frag.appendChild(el); }
+    });
     list.appendChild(frag);
     list.scrollTop = list.scrollHeight;
     state.autoScroll = true;
@@ -2708,6 +2718,8 @@
    * 4) 답변이 2명 이상 모이면 팀장이 최종 보고(runLeaderSummary)를 해요.
    * v1.5.2: 가벼운 인사·잡담은 0원 fast-path(isSmallTalkMessage)로 건너뛰고, 팀장이 {"skip": true}를
    * 돌려주면 지시 말풍선·총괄 없이 팀원 답변만 진행해요.
+   * v1.6.4: '📌 참고 관점' 블록은 내부 전달(각 AI 프롬프트·대화 맥락)에만 쓰고, 화면 말풍선에는
+   * 팀장의 도입 한 줄(brief)만 보여줘요(비어 있으면 빈 말풍선 대신 스킵).
    * JSON 파싱 실패·네트워크 오류면 null을 돌려주고 기존 일반 채팅 파이프라인으로 안전 폴백해요. */
   var LEADER_DISPATCH_SYSTEM_PROMPT = '당신은 Roundtable 원탁 회의실의 "팀장"이에요. 사용자의 이름은 산삼이에요. 지금은 산삼님의 말씀에 팀원 AI들이 각자 자연스럽게 대답하도록, 짧은 분위기 한 마디와 가벼운 관점 힌트만 건네는 시간이에요. 팀원에게 숙제나 세부 지시(\'~를 2~3개 제시하고 ~를 정리하세요\')를 절대 내리지 마세요. 팀원들은 시키는 대로만 하지 않고 본인 생각과 개성대로 말해요. 답변은 다른 설명이나 인사 없이 JSON 객체 하나만 출력하세요. 형식: {"brief": "산삼님 말씀을 팀원들에게 짧게 전달하는 자연스러운 한 마디(1문장, 예: 이 주제는 각자 다른 각도에서 얘기해 보죠.)", "tasks": {"gpt": "20자 내외의 짧은 관점·키워드 힌트", "claude": "20자 내외의 짧은 관점·키워드 힌트", "gemini": "20자 내외의 짧은 관점·키워드 힌트"}}. brief는 자연스러운 짧은 한 마디(1문장)로, tasks의 각 값은 20자 내외의 짧은 관점/키워드 힌트만 쓰세요(예: "전체 구조와 우선순위", "놓치기 쉬운 위험·반론", "새 아이디어와 사용자 체감"). 가벼운 인사, 잡담, 짧은 감정 표현, 단순 확인처럼 역할을 나눌 필요가 없는 말이면 {"skip": true} 만 반환하세요. tasks에는 아래 "지시 대상 팀원"에 있는 AI의 id만 키로 넣으세요. [팀장] 같은 이름 접두어나 코드 펜스(```) 없이 JSON만 출력하세요.';
 
@@ -2748,7 +2760,9 @@
   }
 
   /* 모델이 돌려준 텍스트에서 JSON 객체를 추출·검증해요. 코드 펜스나 앞뒤 설명이 있어도 { ... } 부분을 파싱해요.
-   * v1.5.2: {"skip": true}이면 { skip: true, brief: '', tasks: {} }를 돌려줘요. */
+   * v1.5.2: {"skip": true}이면 { skip: true, brief: '', tasks: {} }를 돌려줘요.
+   * v1.6.4: brief(도입 한 줄)가 비어 있어도 tasks가 유효하면 받아들여요 — 화면 말풍선만 깔끔히 건너뛰고
+   * 관점 힌트(tasks)는 각 AI 프롬프트에 그대로 전달돼요. */
   function parseLeaderDispatch(raw) {
     var s = String(raw == null ? '' : raw).trim();
     if (!s) { return null; }
@@ -2762,12 +2776,17 @@
     if (data.skip === true) { return { skip: true, brief: '', tasks: {} }; }
     var brief = stripNamePrefix(trimStr(data.brief == null ? '' : String(data.brief))).trim();
     var rawTasks = (data.tasks && typeof data.tasks === 'object' && !Array.isArray(data.tasks)) ? data.tasks : null;
-    if (!brief || !rawTasks) { return null; }
+    if (!rawTasks) { return null; }
     return { brief: brief, tasks: rawTasks };
   }
 
+  /* v1.6.4: 내부용 팀장 힌트 메시지 텍스트(도입 한 줄 + '📌 참고 관점' 블록).
+   * 이 텍스트는 저장·대화 맥락 등 내부 전달용으로 그대로 유지하고, 채팅 화면 말풍선에는
+   * getDispatchDisplayText()로 '📌 참고 관점' 블록을 뺀 도입 한 줄만 보여줘요. */
   function formatLeaderDispatchMessage(brief, tasks, targets) {
-    var lines = [brief];
+    var lines = [];
+    var intro = trimStr(brief);
+    if (intro) { lines.push(intro); }
     var taskLines = [];
     targets.forEach(function (id) {
       if (tasks[id]) {
@@ -2776,11 +2795,26 @@
       }
     });
     if (taskLines.length) {
-      lines.push('');
+      if (lines.length) { lines.push(''); }
       lines.push('📌 참고 관점');
       lines.push(taskLines.join('\n'));
     }
     return lines.join('\n');
+  }
+
+  /* v1.6.4: 채팅 화면에 보여 줄 팀장 힌트 말풍선 텍스트 — '📌 참고 관점' 블록(관점 리스트)을 떼고
+   * 팀장의 자연스러운 도입 한 줄만 돌려줘요. 도입 한 줄조차 없으면 빈 문자열(→ 말풍선 스킵). */
+  function getDispatchDisplayText(text) {
+    var s = String(text == null ? '' : text);
+    var idx = s.indexOf('📌 참고 관점');
+    if (idx !== -1) { s = s.slice(0, idx); }
+    return trimStr(s);
+  }
+
+  function getMessageDisplayText(msg) {
+    if (!msg) { return ''; }
+    if (msg.kind === 'dispatch') { return getDispatchDisplayText(msg.text); }
+    return msg.text || '';
   }
 
   /* 1단계 · 팀장 배정. 성공 시 { brief, tasks, message }를, 가벼운 잡담으로 건너뛰면 { skip: true }를,
@@ -2808,12 +2842,16 @@
         }
       });
       if (!any) { return null; }
-      var msg = {
-        id: uid(), role: 'assistant', speaker: 'leader', kind: 'dispatch',
-        text: formatLeaderDispatchMessage(parsed.brief, tasks, targets),
-        modelId: model, ts: Date.now()
-      };
-      pushMessage(msg);
+      /* v1.6.4: 관점 힌트(tasks)는 그대로 전달하되, 도입 한 줄이 비어 있으면 빈 힌트 말풍선을 띄우지 않아요. */
+      var msg = null;
+      if (trimStr(parsed.brief)) {
+        msg = {
+          id: uid(), role: 'assistant', speaker: 'leader', kind: 'dispatch',
+          text: formatLeaderDispatchMessage(parsed.brief, tasks, targets),
+          modelId: model, ts: Date.now()
+        };
+        pushMessage(msg);
+      }
       return { brief: parsed.brief, tasks: tasks, message: msg };
     } catch (err) {
       /* 조용히 폴백: 기존 일반 채팅 파이프라인이 그대로 이어져요. */
@@ -3058,8 +3096,10 @@
     roundStatements.forEach(function (s) {
       ctx.latest[s.speaker] = { text: s.text };
     });
-    /* v1.4.5: 토론 자동 총괄도 이번 라운드에 2명 이상 발언했을 때만 실행해요. */
-    if (state.ui.leader && roundStatements.length >= 2) {
+    /* v1.6.4: 토론 모드의 팀장 총괄(summary)은 마지막 라운드(R === N)일 때만 실행해요.
+     * 중간 라운드(R < N)에는 팀장 호출 0회 — 3명이 자연스럽게 주고받고 마지막 라운드에 팀장이 최종 완성본으로 정리!
+     * (비토론 일반 대화의 자동 총괄 규칙은 runChatPipeline에서 그대로 유지돼요.) */
+    if (shouldRunDebateSummary(state.ui.leader, roundStatements.length, roundInfo)) {
       var answers = roundStatements.map(function (s) { return { speaker: s.speaker, text: s.text }; });
       await runLeaderSummary({
         question: ctx.lastUser && ctx.lastUser.text ? ctx.lastUser.text : '',
@@ -3071,13 +3111,18 @@
     return roundStatements;
   }
 
+  /* v1.6.4: 토론 총괄 실행 여부 — 팀장 ON + 이번 라운드 2명 이상 발언 + 마지막 라운드(R === N)만 true. */
+  function shouldRunDebateSummary(leaderOn, statementCount, roundInfo) {
+    return !!leaderOn && statementCount >= 2 && isFinalDebateRound(roundInfo);
+  }
+
   /* ───────────────────────── v1.5.1 ⚔️ 토론 (라운드 선택형) ─────────────────────────
    * 입력창 바로 위의 라운드 선택(1/3/5/10/15회, 기본 3회)과 ⚔️ 토론 버튼(#btnDebate)으로 시작해요.
    * - 입력창에 텍스트가 있으면: 일반 답변·팀장 지휘(dispatch)를 거치지 않고, 그 텍스트를 사용자 메시지로
    *   올리면서 골라 둔 라운드 수만큼 즉시 자동 토론을 시작해요(입력창은 비워요).
    * - 입력창이 비어 있으면: 직전 대화 주제로 같은 라운드 수만큼 토론해요. 대화가 없으면 토스트 안내.
    * - 진행 중에는 ⚔️ 토론 버튼이 ⏹ 중지로 바뀌고, 누르면 즉시 안전하게 멈춰요.
-   * - 토론은 항상 기존 토론 규칙(자유/찬반 토글, 랜덤 발화 순서, 라운드 끝 총괄)으로 직행하며
+   * - 토론은 항상 기존 토론 규칙(자유/찬반 토글, 랜덤 발화 순서, 마지막 라운드 끝 총괄)으로 직행하며
    *   팀장 지휘 모드(dispatch)와는 충돌하지 않아요. */
   var DEBATE_ROUND_OPTIONS = [1, 3, 5, 10, 15];
 
@@ -3731,7 +3776,8 @@
         var copyBtn = t.closest('[data-copy-msg]');
         if (copyBtn) {
           var cm = findMessage(copyBtn.getAttribute('data-copy-msg'));
-          if (cm && cm.text) { copyText(cm.text); }
+          var copyValue = getMessageDisplayText(cm);
+          if (copyValue) { copyText(copyValue); }
           return;
         }
         var setBtn = t.closest('[data-open-settings]');
@@ -3885,6 +3931,10 @@
     window.__AI_OFFICE_TEST__.runLeaderDispatch = runLeaderDispatch;
     window.__AI_OFFICE_TEST__.LEADER_DISPATCH_SYSTEM_PROMPT = LEADER_DISPATCH_SYSTEM_PROMPT;
     window.__AI_OFFICE_TEST__.formatLeaderDispatchMessage = formatLeaderDispatchMessage;
+    window.__AI_OFFICE_TEST__.getDispatchDisplayText = getDispatchDisplayText;
+    window.__AI_OFFICE_TEST__.getMessageDisplayText = getMessageDisplayText;
+    window.__AI_OFFICE_TEST__.buildMessageEl = buildMessageEl;
+    window.__AI_OFFICE_TEST__.shouldRunDebateSummary = shouldRunDebateSummary;
     /* v1.6.0: 표정/포즈 실시간 전환 + 모바일 키보드 자동 접기 테스트 훅 */
     window.__AI_OFFICE_TEST__.moodState = moodState;
     window.__AI_OFFICE_TEST__.setRoomMood = setRoomMood;
